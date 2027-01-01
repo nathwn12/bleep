@@ -4,13 +4,13 @@ Bleek is a clean-room uninstaller for **Windows 10 1607 (build 14393)+ or Window
 
 > **Pre-publication status:** this is the prepared GitHub release body for `v1.0.0`. **No GitHub release, tag, repository rename or publish has happened yet** — everything is local and awaiting owner approval.
 
-## Renaming from `bleed` to `bleek`
+## No backwards compatibility
 
-The project is moving from `nathwn12/bleed` to `nathwn12/bleek`. Existing `bleed` users should note:
+**Bleek 1.0.0 is a clean re-release under a new name and identity. It drops all support for previous `bleed` versions (0.1.x):** there is no upgrade path, no in-place upgrade, no legacy settings or recovery migration, and no compatibility guarantee with anything from the old `bleed` line. Historical commits remain in git history only. The facts below describe how 1.0.0 behaves on a machine that still has an old copy; they are **informational, not support or compatibility**.
 
-- **Installer edition:** the new AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`. Because the AppId changed, the 1.0.0 installer registers as a **separate installed product** instead of upgrading the previous edition in place. Both entries can coexist in Settings → Apps; uninstall the old edition yourself if you do not want it.
-- **Portable edition:** `bleek.exe` and `bleek-cli.exe` need **no migration**. Replace or delete the old portable copy; no installer or registration is involved.
-- **Recovery records:** the registry key moved from `Software\Bleed` to `Software\Bleek`, so recovery records now live under `Software\Bleek\Recovery` instead of `Software\Bleed\Recovery`. **Old records under `Software\Bleed\Recovery` are not auto-migrated.** Any folders quarantined by the previous edition are still in the Recycle Bin and must be restored manually before emptying it; recovery metadata left under `Software\Bleed\Recovery` is not read by 1.0.0.
+- **Installer edition:** the new AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`. The 1.0.0 installer registers as a **separate installed product** and does not upgrade or replace a previous `bleed` install. Both entries can coexist in Settings → Apps; removing the old edition is a manual, unsupported cleanup.
+- **Portable edition:** `bleek.exe` and `bleek-cli.exe` are standalone. There is no migration or interoperability with old portable copies — replace or delete the old executable yourself.
+- **Recovery records:** the registry key is `Software\Bleek`, so recovery records live under `Software\Bleek\Recovery`, not `Software\Bleed\Recovery`. **1.0.0 never reads or migrates old records under `Software\Bleed\Recovery`.** Any folders quarantined by a previous version are still in the Recycle Bin and must be restored manually before emptying it (informational only; no guarantee of interoperability).
 
 ## Requirements and caveats
 

@@ -4,6 +4,8 @@
 
 Rebranded from the earlier 0.1.x line to **Bleek 1.0.0** for **Windows 10 1607 (build 14393)+ or Windows 11 x64**. All three final artifacts are unsigned (`NotSigned`); measured SHA-256 digests, byte sizes, PE details and VersionInfo are in [Artifact audit](docs/ARTIFACT-AUDIT.md) and [RELEASE.md](RELEASE.md); the ready-to-paste GitHub release body is [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md).
 
+- **No backwards compatibility:** 1.0.0 is a clean re-release under the new name and identity. All support for previous `bleed` 0.1.x versions is dropped — no upgrade path, no in-place upgrade, no migration of legacy settings or recovery keys, and no compatibility with prior releases. Past commits remain in git history only; the new AppId and `Software\Bleek\Recovery` key are informational facts about 1.0.0's own identity, not migration support.
+
 - **Rebrand and single identity source:** `bleek.conf` defines name, display name, version, publisher, description, AppId (`{23D82AF3-F962-431C-9266-22AC35F17256}`), registry key (`Software\Bleek`), mutex, GUI/CLI executable names, icon and OS/architecture support. `sync-config.ps1` generates `generated/identity.blood`, `generated/identity.h`, a root `identity.h` copy and `generated/installer.inc.iss` and syncs `package.blood`; `build.ps1` invokes `sync-config.ps1` first. No brand, version, registry path or executable name is hardcoded in Blood source, build scripts or installer scripts.
 - **New icon:** Bleek icon set (`assets/bleek.ico`, `assets/bleek-512.png`, `assets/bleek.svg`) replaces the earlier branding, embedded in the portable PE resources and the installer.
 - **Windows 10 1607 (build 14393)+ runtime guard:** `bleek.conf` sets `min_os = "10.0.14393"`; the native `osguard.c` guard requires an AMD64 process on build >= 14393 for the portable edition and refuses non-AMD64 with a clear message; the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible` (that setting permits ARM64-with-x64-emulation installs, but the supported runtime is x64 only).
@@ -14,6 +16,8 @@ Rebranded from the earlier 0.1.x line to **Bleek 1.0.0** for **Windows 10 1607 (
 - **Verification:** `blood check` ok; `blood lint` 0 errors / 0 warnings; `blood test` 279 passed / 0 failed / 0 refused; `build.ps1` ok; `ISCC` 0 warnings; verification harness `VERIFY-BLEEK PASS passed=55 failed=0` including a disposable forced-batch + leftover-scan fixture (`traced=6 cleaned=6`, sentinels survived, no lingering Recovery keys). Unsigned; the interactive GUI review/delete pass and installer/uninstall interactive pass on a disposable VM remain untested. No GitHub release, tag or publish has happened yet.
 
 ## Historical 0.1.x entries (superseded)
+
+These entries describe the earlier `bleed` 0.1.x commits kept in git history only; 1.0.0 provides no compatibility, upgrade path, or support for them.
 
 W2 CLI round:
 

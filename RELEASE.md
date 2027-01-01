@@ -20,9 +20,13 @@ Two editions ship from the same code, with all product identity and version take
 
 Documentation captures (measured): `docs/screenshot.png` (108,159 B, `F96B9D5CD68F775AD2C44B28AF2CAB96E9647AE56824411534B75CBFF06DA788`) and `docs/about.png` (13,442 B, `526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md). **No GitHub release, tag or publish has happened yet.**
 
-## Migration from `bleed`
+## No backwards compatibility
 
-The repository is moving from `nathwn12/bleed` to `nathwn12/bleek`. The installer's new AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`, so the 1.0.0 installer edition registers separately from the previous edition rather than upgrading it in place; uninstall the old edition yourself if you want it removed. Portable copies need no migration — replace or delete the old executable. Recovery records now live under `Software\Bleek\Recovery` instead of `Software\Bleed\Recovery`; **old records under `Software\Bleed\Recovery` are not auto-migrated**, so restore any still-quarantined folders from the Recycle Bin manually before emptying it.
+**Bleek 1.0.0 is a clean re-release under a new name and identity and drops all support for previous `bleed` versions (0.1.x).** There is no upgrade path, no in-place upgrade, no migration of legacy settings or recovery keys, and no support for prior `bleed` releases; past commits remain in git history only. The following facts are **informational, not support or compatibility**:
+
+- The installer's new AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`, so the 1.0.0 installer edition registers separately rather than upgrading an old `bleed` install. Removing the old edition is a manual, unsupported cleanup.
+- Portable copies are standalone — replace or delete the old executable yourself; nothing is migrated.
+- Recovery records live under `Software\Bleek\Recovery`, not `Software\Bleed\Recovery`. **1.0.0 never reads or migrates old `Software\Bleed\Recovery` records**; restore any still-quarantined folders from the Recycle Bin manually before emptying it.
 
 ## First run
 
