@@ -1,0 +1,636 @@
+/// Real Windows application icons for inventory rows.
+///
+/// Extracts HICONs via SHGetFileInfoW, converts them to straight-alpha sRGB RGBA8
+/// texels via GetIconInfo + GetDIBits, and registers them with pkg/ui's live image
+/// table (`ui.Window.upload_image` / `ui.WindowHost.image`, 256-slot GPU pool).
+namespace bleed
+
+pub const SHGFI_ICON: u32 = 0x00000100
+pub const SHGFI_DISPLAYNAME: u32 = 0x00000200
+pub const SHGFI_TYPENAME: u32 = 0x00000400
+pub const SHGFI_USEFILEATTRIBUTES: u32 = 0x00000010
+pub const SHGFI_LARGEICON: u32 = 0x00000000
+pub const SHGFI_SMALLICON: u32 = 0x00000001
+pub const FILE_ATTRIBUTE_NORMAL: u32 = 0x00000080
+pub const DIB_RGB_COLORS: u32 = 0
+pub const BI_RGB: u32 = 0
+pub const SHFILEINFOW_BYTES: u32 = 696u32
+pub const ICONINFO_BYTES: u32 = 32u32
+pub const OBJECT_BYTES: u32 = 40u32
+pub const BITMAPINFO_BYTES: u32 = 44u32
+/// Max supported RGBA icon buffer (48*48*4).
+pub const MAX_ICON_BYTES: u64 = 9216u64
+
+/// Win32 icon extraction bindings. Compiled only on Windows targets.
+@target(os: "windows")
+pub extern service WinIconSys {
+    fn sh_get_file_info_w(@ptr path: [u16], attrs: u32, @ptr mut info: [u8], cb: u32, flags: u32) -> u64 = "SHGetFileInfoW"
+    fn extract_icon_ex_w(@ptr file: [u16], index: i32, mut large: u64, mut small: u64, count: u32) -> u32 = "ExtractIconExW"
+    fn private_extract_icons_w(@ptr file: [u16], index: i32, cx: i32, cy: i32, mut icons: u64, mut indices: u32, count: u32, flags: u32) -> u32 = "PrivateExtractIconsW"
+    fn get_icon_info(icon: u64, @ptr mut info: [u8]) -> i32 = "GetIconInfo"
+    fn get_object_w(obj: u64, cb: i32, @ptr mut out: [u8]) -> i32 = "GetObjectW"
+    fn get_dibits(dc: u64, bmp: u64, start: u32, count: u32, @ptr mut bits: [u8], @ptr mut bi: [u8], usage: u32) -> i32 = "GetDIBits"
+    fn create_compatible_dc(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn delete_object(obj: u64) -> i32 = "DeleteObject"
+    fn destroy_icon(icon: u64) -> i32 = "DestroyIcon"
+}
+
+pub fn valid_icon_size(size: u32) -> bool {
+    size == 16u32 || size == 24u32 || size == 32u32 || size == 48u32
+}
+
+pub fn icon_rgba_len(size: u32) -> u64 {
+    if !valid_icon_size(size) { return 0u64 }
+    size.to_u64() * size.to_u64() * 4u64
+}
+
+fn zeros(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < n { out.push(0u8); i = i + 1u64 }
+    out
+}
+
+fn read_u16_le(b: [u8], off: u64) -> u16 {
+    b[off].to_u16() | (b[off + 1u64].to_u16() << 8u16)
+}
+
+fn read_u32_le(b: [u8], off: u64) -> u32 {
+    b[off].to_u32() | (b[off + 1u64].to_u32() << 8u32) | (b[off + 2u64].to_u32() << 16u32) | (b[off + 3u64].to_u32() << 24u32)
+}
+
+fn read_i32_le(b: [u8], off: u64) -> i32 {
+    let v = read_u32_le(b, off)
+    if (v & 0x80000000u32) != 0u32 { 0i32 - ((v ^ 0xFFFFFFFFu32).to_i32() + 1i32) } else { v.to_i32() }
+}
+
+fn write_u16_le(mut b: Vec<u8>, off: u64, v: u16) {
+    b[off] = (v & 0xFFu16).to_u8()
+    b[off + 1u64] = (v >> 8u16).to_u8()
+}
+
+fn write_u32_le(mut b: Vec<u8>, off: u64, v: u32) {
+    b[off] = (v & 0xFFu32).to_u8()
+    b[off + 1u64] = ((v >> 8u32) & 0xFFu32).to_u8()
+    b[off + 2u64] = ((v >> 16u32) & 0xFFu32).to_u8()
+    b[off + 3u64] = ((v >> 24u32) & 0xFFu32).to_u8()
+}
+
+fn write_i32_le(mut b: Vec<u8>, off: u64, v: i32) {
+    if v >= 0i32 { write_u32_le(mut b, off, v.to_u32()) }
+    else { let mag = (0i32 - v).to_u32()
+        write_u32_le(mut b, off, 0xFFFFFFFFu32 ^ (mag - 1u32)) }
+}
+
+/// Removes surrounding quotes and a trailing `,0` / `,-n` resource index suffix.
+pub fn normalize_icon_path(raw: str) -> str {
+    let s = raw.trim()
+    if s.len == 0u64 { return "" }
+    // A DisplayIcon index suffix is `,N` or `,-N` at the end, optionally before a closing quote.
+    let end = s.len
+    if s.ends_with("\"") { end = end - 1u64 }
+    let cut: u64 = s.len
+    let commas: u64 = 0u64
+    let i = 0u64
+    while i < end {
+        if std.text.byte(s, i) == 44u8 { commas = commas + 1u64 }
+        if std.text.byte(s, i) == 44u8 {
+            let j = i + 1u64
+            let k = j
+            if k < end && std.text.byte(s, k) == 45u8 { k = k + 1u64 }
+            let digits = k
+            while k < end && std.text.byte(s, k) >= 48u8 && std.text.byte(s, k) <= 57u8 { k = k + 1u64 }
+            if k > digits && k == end { cut = i; break }
+        }
+        i = i + 1u64
+    }
+    let final_cut = if commas > 1u64 { s.len } else { cut }
+    let out = s[0..final_cut]
+    let left = if out.starts_with("\"") { 1u64 } else { 0u64 }
+    let right = if out.len > left && out.ends_with("\"") { out.len - 1u64 - left } else { out.len - left }
+    out[left..left + right].trim()
+}
+
+/// Returns true when `s` looks like a Windows resource/executable path worth extracting.
+pub fn looks_like_icon_file(s: str) -> bool {
+    let low = s.lower()
+    low.ends_with(".exe") || low.ends_with(".ico") || low.ends_with(".dll") || low.ends_with(".ocx") || low.ends_with(".cpl")
+}
+
+fn safe_file_name(s: str) -> str {
+    let out: str = ""
+    for c in std.text.chars(s) {
+        if c == 92u32 || c == 47u32 || c == 58u32 || c == 42u32 || c == 63u32 || c == 34u32 || c == 60u32 || c == 62u32 || c == 124u32 {
+            out.push("_")
+        } else {
+            out.push_char(c)
+        }
+    }
+    out.trim()
+}
+
+fn exe_token_end(low: str) -> u64 {
+    let at = 0u64
+    loop {
+        let exe = low.find_from(".exe", at) ?? low.len
+        if exe >= low.len { return 0u64 }
+        let end = exe + 4u64
+        if end == low.len || std.text.byte(low, end) == 32u8 || std.text.byte(low, end) == 9u8 {
+            return end
+        }
+        at = exe + 1u64
+    }
+}
+
+/// Extracts the first executable path from an UninstallString command line.
+/// Rejects generic launcher executables (`msiexec.exe`, `rundll32.exe`, `cmd.exe`).
+pub fn icon_exe_from_uninstall(cmd: str) -> str {
+    let s = cmd.trim()
+    if s.len == 0u64 { return "" }
+    let low = s.lower()
+    let path: str = if s.starts_with("\"") || s.starts_with("'") {
+        let quote = if s.starts_with("\"") { "\"" } else { "'" }
+        let end = s.find_from(quote, 1) ?? s.len
+        if end > s.len || !s.is_char_boundary(end) { return "" }
+        s[1..end].clone()
+    } else {
+        let end = exe_token_end(low)
+        if end == 0u64 || end > s.len || !s.is_char_boundary(end) { return "" }
+        s[0..end].clone()
+    }
+    let path = path.trim()
+    if path.len == 0u64 { return "" }
+    let tail = path.lower()
+    if !tail.ends_with(".exe") { return "" }
+    if tail.ends_with("msiexec.exe") || tail.ends_with("rundll32.exe") || tail.ends_with("cmd.exe") || tail.ends_with("powershell.exe") {
+        return ""
+    }
+    if (path.find("\\") ?? path.len) == path.len && (path.find("/") ?? path.len) == path.len { return "" }
+    path.clone()
+}
+
+/// Expand `%VAR%` references in an icon path using the process environment.
+pub fn expand_icon_env(path: str) -> str needs { WinRegSys } {
+    if !std.os.windows() || (path.find("%") ?? path.len) == path.len { return path.clone() }
+    win_expand_env(path)
+}
+
+/// Standard MSI ARP icon path for a `MsiExec.exe /I{GUID}` uninstall command.
+fn msi_icon_from_uninstall(cmd: str) -> str {
+    let l = cmd.lower()
+    let start = l.find("{") ?? l.len
+    if start >= l.len || (l.find("msiexec.exe") ?? l.len) >= l.len { return "" }
+    let end = l.find_from("}", start + 1u64) ?? l.len
+    if end >= l.len || end <= start + 32u64 { return "" }
+    "%WINDIR%\\Installer\\${cmd[start..end + 1u64]}\\ARPPRODUCTICON.exe"
+}
+
+/// Ordered icon path candidates for one installed app: DisplayIcon, UninstallString, InstallLocation.
+pub fn icon_path_candidates(display_icon: str, uninstall_string: str, install_location: str, app_name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let d = normalize_icon_path(display_icon)
+    if d.len > 0u64 && looks_like_icon_file(d) { out.push(d) }
+    let u = icon_exe_from_uninstall(uninstall_string)
+    let updater = u.lower().ends_with("\\update.exe")
+    if !updater && u.len > 0u64 { out.push(u.clone()) }
+    let m = msi_icon_from_uninstall(uninstall_string)
+    if m.len > 0u64 { out.push(m) }
+    let loc = normalize_icon_path(install_location)
+    if loc.len > 0u64 {
+        if looks_like_icon_file(loc) { out.push(loc) }
+        else {
+            let name = safe_file_name(app_name)
+            if name.len > 0u64 {
+                let sep = if loc.ends_with("\\") { "" } else { "\\" }
+                if updater { out.push("${loc}${sep}app.ico") }
+                out.push("${loc}${sep}${name}.exe")
+                out.push("${loc}${sep}app.exe")
+            }
+        }
+    }
+    if updater { out.push(u) }
+    out
+}
+
+/// Best icon source for an `AppEntry` (DisplayIcon, UninstallString, MSI ARP icon,
+/// InstallLocation). Call `resolve_app_icon` to verify existence.
+pub fn app_icon_path(app: AppEntry) -> Option<str> needs { WinRegSys } {
+    let c = icon_path_candidates(app.display_icon, app.uninstall_string, app.install_location, app.name)
+    if c.len() == 0u64 { return Option.None }
+    Option.Some(expand_icon_env(c[0]))
+}
+
+/// First candidate that actually exists on disk.
+pub fn resolve_app_icon(app: AppEntry) -> Option<str> needs { WinRegSys } {
+    let display = app.display_icon.clone()
+    if app.msi && display.len == 0u64 {
+        let start = app.source.find("{") ?? app.source.len
+        let guid = app.source[start..app.source.len]
+        if is_guid_like(guid) { display = msi_product_info(guid, "ProductIcon").unwrap_or("") }
+    }
+    if display.len == 0u64 && !app.msi { display = arp_field_for(app, "DisplayIcon") }
+    let c = icon_path_candidates(display, app.uninstall_string, app.install_location, app.name)
+    let i: u64 = 0
+    while i < c.len() {
+        let cand = expand_icon_env(c[i])
+        let w = wide(cand)
+        if WinRegSys.path_file_exists_w(w) != 0 { return Option.Some(cand) }
+        i = i + 1u64
+    }
+    Option.None
+}
+
+/// Converts a top-down 32bpp BGRA DIB into straight-alpha sRGB RGBA8.
+fn bgra_to_rgba(bgra: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let n = w * h
+    let i: u64 = 0
+    while i < n {
+        let o = i * 4u64
+        out.push(bgra[o + 2u64])
+        out.push(bgra[o + 1u64])
+        out.push(bgra[o])
+        out.push(bgra[o + 3u64])
+        i = i + 1u64
+    }
+    out
+}
+
+/// Nearest-neighbour resample of an RGBA8 image to `size` x `size`.
+fn resample_rgba(src: [u8], sw: u64, sh: u64, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let y: u64 = 0
+    while y < size {
+        let sy = (y * sh) / size
+        let x: u64 = 0
+        while x < size {
+            let sx = (x * sw) / size
+            let o = (sy * sw + sx) * 4u64
+            out.push(src[o])
+            out.push(src[o + 1u64])
+            out.push(src[o + 2u64])
+            out.push(src[o + 3u64])
+            x = x + 1u64
+        }
+        y = y + 1u64
+    }
+    out
+}
+
+/// Releases GetIconInfo bitmaps and the compatible DC.
+fn cleanup_icon(dc: u64, hbm_color: u64, hbm_mask: u64) needs { WinIconSys } {
+    if dc != 0u64 { let _ = WinIconSys.delete_dc(dc) }
+    if hbm_color != 0u64 { let _ = WinIconSys.delete_object(hbm_color) }
+    if hbm_mask != 0u64 { let _ = WinIconSys.delete_object(hbm_mask) }
+}
+
+fn bitmap_info_32(w: i32, h: i32) -> Vec<u8> {
+    let bi = zeros(BITMAPINFO_BYTES.to_u64())
+    write_u32_le(mut bi, 0u64, BITMAPINFO_BYTES - 4u32)
+    write_i32_le(mut bi, 4u64, w)
+    write_i32_le(mut bi, 8u64, h)
+    write_u16_le(mut bi, 12u64, 1u16)
+    write_u16_le(mut bi, 14u64, 32u16)
+    write_u32_le(mut bi, 16u64, BI_RGB)
+    bi
+}
+
+/// Converts an HICON (with alpha or AND/XOR mask) into straight-alpha RGBA8 of `size` x `size`.
+fn icon_to_rgba(hicon: u64, size: u32) -> Option<Vec<u8>> needs { WinIconSys } {
+    if hicon == 0u64 { return Option.None }
+    let ii = zeros(ICONINFO_BYTES.to_u64())
+    if WinIconSys.get_icon_info(hicon, mut ii) == 0 { return Option.None }
+    // ICONINFO (x64): fIcon@0, xHotspot@4, yHotspot@8, hbmMask@16, hbmColor@24
+    let hbm_mask = read_u32_le(ii, 16u64).to_u64() | (read_u32_le(ii, 20u64).to_u64() << 32u32)
+    let hbm_color = read_u32_le(ii, 24u64).to_u64() | (read_u32_le(ii, 28u64).to_u64() << 32u32)
+    if hbm_mask == 0u64 && hbm_color == 0u64 { cleanup_icon(0u64, 0u64, 0u64); return Option.None }
+    let dc = WinIconSys.create_compatible_dc(0u64)
+    if dc == 0u64 { cleanup_icon(0u64, hbm_color, hbm_mask); return Option.None }
+
+    let w: i32 = 0i32
+    let h: i32 = 0i32
+    let bpp: u16 = 0u16
+    if hbm_color != 0u64 {
+        let obj = zeros(OBJECT_BYTES.to_u64())
+        if WinIconSys.get_object_w(hbm_color, OBJECT_BYTES.to_i32(), mut obj) == 0 {
+            cleanup_icon(dc, hbm_color, hbm_mask); return Option.None
+        }
+        // BITMAP (x64): bmWidth@4, bmHeight@8, bmBitsPixel@18
+        w = read_i32_le(obj, 4u64)
+        h = read_i32_le(obj, 8u64)
+        bpp = read_u16_le(obj, 18u64)
+    } else if hbm_mask != 0u64 {
+        let obj = zeros(OBJECT_BYTES.to_u64())
+        if WinIconSys.get_object_w(hbm_mask, OBJECT_BYTES.to_i32(), mut obj) == 0 {
+            cleanup_icon(dc, hbm_color, hbm_mask); return Option.None
+        }
+        w = read_i32_le(obj, 4u64)
+        h = read_i32_le(obj, 8u64) / 2i32
+        bpp = 1u16
+    }
+    if w <= 0i32 || h <= 0i32 || w > 256i32 || h > 256i32 || (w.to_u32() * h.to_u32()) > 65536u32 {
+        cleanup_icon(dc, hbm_color, hbm_mask); return Option.None
+    }
+    let iw = w.to_u64()
+    let ih = h.to_u64()
+    let nbytes = iw * ih * 4u64
+
+    let rgba: Vec<u8> = []
+    if hbm_color != 0u64 && bpp >= 32u16 {
+        let bi = bitmap_info_32(w, -h)
+        let bgra = zeros(nbytes)
+        let lines = WinIconSys.get_dibits(dc, hbm_color, 0u32, h.to_u32(), mut bgra, mut bi, DIB_RGB_COLORS)
+        if lines <= 0i32 || read_u16_le(bi, 14u64) != 32u16 {
+            cleanup_icon(dc, hbm_color, hbm_mask); return Option.None
+        }
+        rgba = bgra_to_rgba(bgra.view_of(), iw, ih)
+        // Some 32bpp icons leave alpha zero; fall back to the AND mask in that case.
+        let any_alpha: bool = false
+        let k: u64 = 3u64
+        while k < rgba.len() {
+            if rgba[k] != 0u8 { any_alpha = true; break }
+            k = k + 4u64
+        }
+        if !any_alpha && hbm_mask != 0u64 {
+            let mbi = bitmap_info_32(w, -h * 2i32)
+            let mbgra = zeros(nbytes * 2u64)
+            let mlines = WinIconSys.get_dibits(dc, hbm_mask, 0u32, h.to_u32() * 2u32, mut mbgra, mut mbi, DIB_RGB_COLORS)
+            if mlines >= (h.to_u32() * 2u32).to_i32() {
+                let p: u64 = 0
+                while p < iw * ih {
+                    if mbgra[p * 4u64] != 0u8 || mbgra[p * 4u64 + 1u64] != 0u8 {
+                        rgba[p * 4u64 + 3u64] = 0u8
+                    } else {
+                        rgba[p * 4u64 + 3u64] = 255u8
+                    }
+                    p = p + 1u64
+                }
+            }
+        }
+    } else {
+        // Monochrome / low-bpp icon: AND mask in top half, XOR mask in bottom half.
+        let mbi = bitmap_info_32(w, -h * 2i32)
+        let mbgra = zeros(nbytes * 2u64)
+        let mlines = WinIconSys.get_dibits(dc, hbm_mask, 0u32, h.to_u32() * 2u32, mut mbgra, mut mbi, DIB_RGB_COLORS)
+        if mlines <= 0i32 {
+            cleanup_icon(dc, hbm_color, hbm_mask); return Option.None
+        }
+        let color_bgra: Vec<u8> = []
+        if hbm_color != 0u64 {
+            let cbi = bitmap_info_32(w, -h)
+            let cbgra = zeros(nbytes)
+            let clines = WinIconSys.get_dibits(dc, hbm_color, 0u32, h.to_u32(), mut cbgra, mut cbi, DIB_RGB_COLORS)
+            if clines > 0i32 { color_bgra = cbgra }
+        }
+        let p: u64 = 0
+        while p < iw * ih {
+            let and = mbgra[p * 4u64]
+            let xor = mbgra[(iw * ih + p) * 4u64]
+            let o = p * 4u64
+            if and != 0u8 {
+                rgba.push(0u8); rgba.push(0u8); rgba.push(0u8); rgba.push(0u8)
+            } else {
+                if color_bgra.len() == nbytes {
+                    rgba.push(color_bgra[o + 2u64])
+                    rgba.push(color_bgra[o + 1u64])
+                    rgba.push(color_bgra[o])
+                } else {
+                    rgba.push(xor); rgba.push(xor); rgba.push(xor)
+                }
+                rgba.push(255u8)
+            }
+            p = p + 1u64
+        }
+    }
+    cleanup_icon(dc, hbm_color, hbm_mask)
+    let sized = if iw == size.to_u64() && ih == size.to_u64() { rgba } else { resample_rgba(rgba.view_of(), iw, ih, size.to_u64()) }
+    if sized.len() != icon_rgba_len(size) { return Option.None }
+    Option.Some(sized)
+}
+
+/// Extension-only keys share one cached Shell icon per file type.
+pub fn fallback_icon_key(msi: bool) -> str {
+    if msi { ".msi" } else { ".exe" }
+}
+
+/// Extracts a real Windows icon for `path` as straight-alpha sRGB RGBA8 (`size` x `size`).
+/// Accepts sizes 16, 24, 32, 48. Returns `None` on any failure.
+pub fn extract_icon_rgba(path: str, size: u32) -> Option<Vec<u8>> needs { WinIconSys } {
+    if !std.os.windows() || !valid_icon_size(size) { return Option.None }
+    let p = normalize_icon_path(path)
+    if p.len == 0u64 || p.len > 4096u64 { return Option.None }
+    let wpath = wide(p)
+    let flags = SHGFI_ICON | (if size <= 24u32 { SHGFI_SMALLICON } else { SHGFI_LARGEICON })
+    let sfi = zeros(SHFILEINFOW_BYTES.to_u64())
+    let by_type = p == ".msi" || p == ".exe"
+    let _ = WinIconSys.sh_get_file_info_w(wpath, if by_type { FILE_ATTRIBUTE_NORMAL } else { 0u32 }, mut sfi, SHFILEINFOW_BYTES, if by_type { flags | SHGFI_USEFILEATTRIBUTES } else { flags })
+    let hicon = read_u32_le(sfi, 0u64).to_u64() | (read_u32_le(sfi, 4u64).to_u64() << 32u32)
+    if hicon == 0u64 && !by_type {
+        let sfi2 = zeros(SHFILEINFOW_BYTES.to_u64())
+        let _ = WinIconSys.sh_get_file_info_w(wpath, FILE_ATTRIBUTE_NORMAL, mut sfi2, SHFILEINFOW_BYTES, flags | SHGFI_USEFILEATTRIBUTES)
+        hicon = read_u32_le(sfi2, 0u64).to_u64() | (read_u32_le(sfi2, 4u64).to_u64() << 32u32)
+    }
+    if hicon == 0u64 { return Option.None }
+    let out = icon_to_rgba(hicon, size)
+    let _ = WinIconSys.destroy_icon(hicon)
+    out
+}
+
+/// Loads a real app icon straight into the live GPU image table for `host`.
+/// `host` is `ui.app.Runner.window_handle(...)` or `sh.host_handle()`.
+/// Uploads 32x32 straight-alpha RGBA8; returns `ui.ImageId.none()` on failure.
+pub fn load_app_icon(host: u64, path: str) -> Option<ui.ImageId> needs { ui.WindowHost, WinIconSys } {
+    if host == 0u64 { return Option.None }
+    let rgba = extract_icon_rgba(path, 32u32)?
+    let raw = ui.WindowHost.image(host, 0u64, rgba.view_of(), 32u64, 32u64)
+    if raw == 0u64 { return Option.None }
+    Option.Some(ui.ImageId { raw: raw.to_u32() })
+}
+
+/// Ergonomic `ui.Window` variant of `load_app_icon` (use inside `Runner.with_window`).
+pub fn upload_app_icon(mut sh: ui.Window, path: str) -> Option<ui.ImageId> needs { ui.WindowHost, WinIconSys } {
+    let rgba = extract_icon_rgba(path, 32u32)?
+    let id = sh.upload_image(rgba.view_of(), 32u64, 32u64)
+    if id.is_none() { return Option.None }
+    Option.Some(id)
+}
+
+/// Path-keyed cache of uploaded `ui.ImageId`s (own this in `AppState`).
+/// Bounded to 192 entries so the 256-slot GPU image pool is never exhausted.
+pub struct IconCache {
+    priv entries: std.Map<str, ui.ImageId> = std.Map.new()
+    priv missing: std.Map<str, u8> = std.Map.new()
+    priv released: Vec<ui.ImageId> = []
+}
+
+pub fn IconCache.new() -> IconCache { IconCache {} }
+
+pub fn IconCache.get(c: IconCache, path: str) -> Option<ui.ImageId> {
+    c.entries.lookup(path)
+}
+
+pub fn IconCache.is_missing(c: IconCache, key: str) -> bool {
+    c.missing.contains(key)
+}
+
+pub fn IconCache.mark_missing(mut c: IconCache, key: str) {
+    if c.missing.len() >= 512u64 { return }
+    c.missing.insert(key.clone(), 1u8)
+}
+
+/// Forget every missing mark (called on inventory refresh) so a
+/// transient extraction failure retries instead of staying blank
+/// for the whole session. Cached successes are kept.
+pub fn IconCache.clear_missing(mut c: IconCache) {
+    c.missing = std.Map.new()
+}
+
+pub fn IconCache.put(mut c: IconCache, path: str, id: ui.ImageId) {
+    if c.entries.contains(path) { return }
+    if c.entries.len() >= 220u64 {
+        let keys = c.entries.keys_view()
+        if keys.len() > 0 {
+            match c.entries.shift_remove(keys[0].clone()) {
+                .Some(old) => c.released.push(old)
+                .None => ()
+            }
+        }
+    }
+    c.entries.insert(path.clone(), id)
+}
+
+pub fn IconCache.drain_released(mut c: IconCache, host: u64) needs { ui.WindowHost } {
+    for id in c.released {
+        let _ = ui.WindowHost.release_image(host, id.raw.to_u64())
+    }
+    c.released = []
+}
+
+/// Returns a cached icon or extracts + uploads it once, then caches by path.
+pub fn IconCache.load(mut c: IconCache, host: u64, path: str) -> Option<ui.ImageId> needs { ui.WindowHost, WinIconSys } {
+    match c.get(path) {
+        .Some(id) => Option.Some(id)
+        .None => {
+            let id = load_app_icon(host, path)?
+            c.put(path, id)
+            c.drain_released(host)
+            Option.Some(id)
+        }
+    }
+}
+
+pub fn IconCache.clear(mut c: IconCache, host: u64) needs { ui.WindowHost } {
+    let keys = c.entries.keys_view()
+    let i: u64 = 0
+    while i < keys.len() {
+        match c.entries.get_view(keys[i]) {
+            .Some(id) => { let _ = ui.WindowHost.release_image(host, id.raw.to_u64()) }
+            .None => ()
+        }
+        i = i + 1
+    }
+    c.entries = std.Map.new()
+    c.missing = std.Map.new()
+}
+
+priv fn IconCache.len(c: IconCache) -> u64 { c.entries.len() }
+
+test "icon missing marks clear on refresh" {
+    let c = IconCache.new()
+    assert !c.is_missing("k")
+    c.mark_missing("k")
+    assert c.is_missing("k")
+    c.clear_missing()
+    assert !c.is_missing("k")
+}
+
+test "icon size bounds" {
+    assert valid_icon_size(16u32)
+    assert valid_icon_size(24u32)
+    assert valid_icon_size(32u32)
+    assert valid_icon_size(48u32)
+    assert !valid_icon_size(0u32)
+    assert !valid_icon_size(15u32)
+    assert !valid_icon_size(17u32)
+    assert !valid_icon_size(64u32)
+    assert !valid_icon_size(256u32)
+    assert icon_rgba_len(16u32) == 1024u64
+    assert icon_rgba_len(32u32) == 4096u64
+    assert icon_rgba_len(48u32) == MAX_ICON_BYTES
+    assert icon_rgba_len(12u32) == 0u64
+}
+
+test "normalize display icon quotes and index suffix" {
+    assert normalize_icon_path("\"C:\\Program Files\\7-Zip\\7z.exe,0\"") == "C:\\Program Files\\7-Zip\\7z.exe"
+    assert normalize_icon_path("\"C:\\Program Files\\App\\app.exe\",-101") == "C:\\Program Files\\App\\app.exe"
+    assert normalize_icon_path("C:\\App\\icon.ico,3") == "C:\\App\\icon.ico"
+    assert normalize_icon_path("  \"C:\\App\\icon.ico\"  ") == "C:\\App\\icon.ico"
+    assert normalize_icon_path("C:\\App\\app.exe") == "C:\\App\\app.exe"
+    assert normalize_icon_path("") == ""
+    assert normalize_icon_path("C:\\App\\app.exe,abc") == "C:\\App\\app.exe,abc"
+    assert normalize_icon_path("C:\\App\\app.exe,0,1") == "C:\\App\\app.exe,0,1"
+}
+
+test "icon exe from uninstall string" {
+    assert icon_exe_from_uninstall("\"C:\\Program Files\\7-Zip\\Uninstall.exe\"") == "C:\\Program Files\\7-Zip\\Uninstall.exe"
+    assert icon_exe_from_uninstall("MsiExec.exe /I{0001}") == ""
+    assert icon_exe_from_uninstall("\"C:\\Program Files\\Python311\\python.exe\" -m pip uninstall foo") == "C:\\Program Files\\Python311\\python.exe"
+    assert icon_exe_from_uninstall("C:\\Tools\\setup.exe /S /D=C:\\App") == "C:\\Tools\\setup.exe"
+    assert icon_exe_from_uninstall("rundll32.exe foo.dll,Uninstall") == ""
+    assert icon_exe_from_uninstall("C:\\Program Files\\DAUM\\PotPlayer\\uninstall.exe") == "C:\\Program Files\\DAUM\\PotPlayer\\uninstall.exe"
+    assert icon_exe_from_uninstall("C:\\Program Files\\StartAllBack\\StartAllBackCfg.exe /uninstall") == "C:\\Program Files\\StartAllBack\\StartAllBackCfg.exe"
+    assert icon_exe_from_uninstall("C:\\Program Files\\Foo.exe\\uninst.exe") == "C:\\Program Files\\Foo.exe\\uninst.exe"
+}
+
+test "icon path candidate priority" {
+    let c = icon_path_candidates("\"%ProgramFiles%\\App\\app.exe,0\"", "\"C:\\App\\unins000.exe\"", "C:\\App", "My App")
+    assert c.len() == 4u64
+    assert c[0] == "%ProgramFiles%\\App\\app.exe"
+    assert c[1] == "C:\\App\\unins000.exe"
+    assert c[2] == "C:\\App\\My App.exe"
+    assert c[3] == "C:\\App\\app.exe"
+    let d = icon_path_candidates("", "MsiExec.exe /I{ABC}", "C:\\App\\", "Foo:Bar")
+    assert d.len() == 2u64
+    assert d[0] == "C:\\App\\Foo_Bar.exe"
+}
+
+test "bgra to rgba straight conversion and resample" {
+    let src: Vec<u8> = [10u8, 20u8, 200u8, 128u8]
+    let out = bgra_to_rgba(src.view_of(), 1u64, 1u64)
+    assert out.len() == 4u64
+    assert out[0] == 200u8
+    assert out[1] == 20u8
+    assert out[2] == 10u8
+    assert out[3] == 128u8
+    let up = resample_rgba(out.view_of(), 1u64, 1u64, 2u64)
+    assert up.len() == 16u64
+    assert up[0] == 200u8 && up[3] == 128u8
+    assert up[12] == 200u8 && up[15] == 128u8
+}
+
+test "little endian helpers" {
+    let b = zeros(44u64)
+    write_u32_le(mut b, 0u64, 0x12345678u32)
+    assert read_u32_le(b, 0u64) == 0x12345678u32
+    write_u16_le(mut b, 4u64, 0xBEEFu16)
+    assert read_u16_le(b, 4u64) == 0xBEEFu16
+    write_i32_le(mut b, 8u64, -32i32)
+    assert read_i32_le(b, 8u64) == -32i32
+    write_i32_le(mut b, 12u64, 48i32)
+    assert read_i32_le(b, 12u64) == 48i32
+}
+
+test "icon cache dedup by path" {
+    let c = IconCache.new()
+    assert !(c.get("C:\\App\\a.exe") is .Some(_))
+    c.put("C:\\App\\a.exe", ui.ImageId { raw: 7u32 })
+    assert c.get("C:\\App\\a.exe") is .Some(ui.ImageId { raw: 7u32 })
+    assert IconCache.len(c) == 1u64
+    assert !(c.get("C:\\App\\b.exe") is .Some(_))
+}
+test "prefer app artwork to updater" {
+    let paths = icon_path_candidates("", "C:\\Chat\\Update.exe --uninstall", "C:\\Chat", "Chat")
+    assert paths[0] == "C:\\Chat\\app.ico"
+    assert paths[1] == "C:\\Chat\\Chat.exe"
+}

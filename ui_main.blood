@@ -1,0 +1,1709 @@
+namespace bleed
+
+// Main inventory window — native Windows 10/11 Fluent, canonical nathwn palette.
+// Unified designed top bar, aligned 26 pt controls, clean Geek/Revo-style rows.
+
+fn app_sort_value(s: AppState, ix: u64, col: u8) -> str {
+    let a = s.apps[ix]
+    if col == 2u8 { let eff = effective_size_of(s, ix); if eff == 0 { "" } else { pad_num(eff) } }
+    else if col == 3u8 {
+        // Date first, then FILETIME ticks within the day: same-day installs
+        // order by time of day while date-only entries (install_time == 0,
+        // e.g. MSI-only) keep plain date order at midnight. No date and no
+        // time stays "" so undated entries sort last in both directions.
+        let d = if a.install_date.len() > 0u64 { a.install_date.clone() }
+            else if a.install_time > 0u64 { filetime_date(a.install_time) }
+            else { "" }
+        if d.len() == 0u64 { "" } else { "$d-${pad20(a.install_time)}" }
+    }
+    else { a.name.clone() }
+}
+
+fn pad_num(n: u64) -> str {
+    let s = std.text.show(n)
+    let out: str = ""
+    let i: u64 = s.len()
+    while i < 16u64 {
+        out.push("0")
+        i = i + 1u64
+    }
+    out.push(s)
+    out
+}
+
+/// FILETIME ticks zero-extended to 20 digits (u64 max width) so string
+/// comparison is numeric across every realistic timestamp.
+fn pad20(n: u64) -> str {
+    let s = std.text.show(n)
+    let out: str = ""
+    let i: u64 = s.len()
+    while i < 20u64 {
+        out.push("0")
+        i = i + 1u64
+    }
+    out.push(s)
+    out
+}
+
+pub fn rebuild_order(mut s: AppState) {
+    let keep_source = if s.selected < s.apps.len() { s.apps[s.selected].source.clone() } else { "" }
+    let keep_anchor = if s.anchor < s.apps.len() { s.apps[s.anchor].source.clone() } else { "" }
+    s.page_start = 0u64
+    s.icon_ids = []
+    s.icon_loaded = []
+    s.icon_cursor = 0u64
+    s.order = app_sort_indices(s, s.query.trim().lower())
+    rebuild_rows(mut s)
+    s.visible_bytes = main_total_bytes(s)
+    s.status = ""
+    s.batch_confirm = false
+    s.batch_confirm_n = 0u64
+    s.selected = index_of_source(s.apps, keep_source)
+    if s.selected != std.u64.MAX && !s.order.contains(s.selected) { s.selected = std.u64.MAX }
+    s.anchor = index_of_source(s.apps, keep_anchor)
+    if s.anchor != std.u64.MAX && !s.order.contains(s.anchor) { s.anchor = std.u64.MAX }
+    // Batch picks survive query/filter rebuilds: they are stable app
+    // indices (inventory resets clear them outright), so typing to find
+    // more rows never silently drops picks. Only stale indices go.
+    let kept: Vec<u64> = []
+    for row in s.batch_selected.clone() {
+        if row < s.apps.len() { kept.push(row) }
+    }
+    s.batch_selected = kept
+}
+
+fn app_sort_indices(s: AppState, q: str) -> Vec<u64> {
+    let idx: Vec<u64> = []
+    let keys: Vec<str> = []
+    let i: u64 = 0
+    while i < s.apps.len() {
+        let a = s.apps[i]
+        keys.push(app_sort_value(s, i, s.sort_col).lower())
+        let is_store = a.source.starts_with("Store\\")
+        if s.store_tab && !is_store { i = i + 1; continue }
+        if !s.store_tab && is_store { i = i + 1; continue }
+        if !s.show_components && (a.system_component || a.source.starts_with("MSI\\")) { i = i + 1; continue }
+        let is_ms = microsoft_publisher(a.publisher) || (a.publisher.trim().len() == 0 && a.name.trim().lower().starts_with("microsoft "))
+        let in_tab = !s.hide_ms || !is_ms
+        if in_tab && (!s.large || a.size_bytes >= 1073741824u64) && (q.len() == 0 || matches_query(q, [a.name.clone(), a.publisher.clone(), a.version.clone(),
+                a.install_location.clone(), a.uninstall_string.clone(),
+                a.quiet_uninstall.clone(), friendly_source(a.source)])) {
+            idx.push(i)
+        }
+        i = i + 1
+    }
+    let j: u64 = 1
+    while j < idx.len() {
+        let key = idx[j]
+        let cur_l = keys[key]
+        let k = j
+        while k > 0u64 {
+            let prev_l = keys[idx[k - 1u64]]
+            let swap = if cur_l.len() == 0 { false } else if prev_l.len() == 0 { true } else if s.sort_desc { cur_l > prev_l } else { cur_l < prev_l }
+            if !swap { break }
+            idx[k] = idx[k - 1u64]
+            k = k - 1u64
+        }
+        idx[k] = key
+        j = j + 1
+    }
+    idx
+}
+
+fn sort_arrow(col: u8, active: u8, desc: bool) -> str {
+    if col != active { "" } else if desc { " ▼" } else { " ▲" }
+}
+
+fn head_button(mut v: ui.View<UiMsg>, key: str, label: str, w: ui.Sizing, col: u8, active: u8, desc: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(TILE),
+        hover_bg: .Some(PANEL),
+        color: if col == active { .Some(BLOOD) } else { .Some(MAUVE) },
+        font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, ui.TextAlign.Left),
+        pad: ui.Insets.zero(),
+        ..ui.Style.plain()
+    })
+    v.button_box(key, "${label}${sort_arrow(col, active, desc)}", w, ui.Sizing.Fixed { pt: 26.0 }, st, UiMsg.Sort { col })
+}
+
+fn head_text(mut v: ui.View<UiMsg>, key: str, label: str, w: ui.Sizing) {
+    let st = v.style(ui.Style {
+        color: .Some(MAUVE),
+        font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, ui.TextAlign.Left),
+        ..ui.Style.plain()
+    })
+    v.text_box(key, label, w, ui.Sizing.Hug, st)
+}
+
+fn microsoft_publisher(publisher: str) -> bool {
+    let p = publisher.trim().lower()
+    p == "microsoft" || p == "microsoft corporation" || p == "microsoft corporations" || p == "microsoft corp." || p == "microsoft corp"
+}
+
+/// Empty-list message: while either inventory is still loading the list is
+/// not "no matches" -- it is simply not there yet.
+pub fn main_empty_text(s: AppState) -> str {
+    if s.loading || s.store_loading { "Loading installed programs..." } else { "No matching programs. Clear filters or change your search." }
+}
+
+fn size_label(n: u64) -> str {
+    if n == 0 { "—" } else { format_bytes(n) }
+}
+
+/// Sum of effective sizes over the visible order (registry sizes plus
+/// completed folder measures; pending/unknown entries contribute 0).
+pub fn main_total_bytes(s: AppState) -> u64 {
+    let total: u64 = 0
+    for index in s.order {
+        if index < s.apps.len() { total = total + effective_size_of(s, index) }
+    }
+    total
+}
+
+/// Visible entries with neither a registry size nor a completed folder
+/// measure. Only meaningful once size_pending is false.
+pub fn size_unknown_count(s: AppState) -> u64 {
+    let count: u64 = 0
+    for index in s.order {
+        if index < s.apps.len() && effective_size_of(s, index) == 0 && !folder_size_ok(s, index) { count = count + 1u64 }
+    }
+    count
+}
+
+/// Footer stats line: match/program count, the completed-size total in
+/// Geek form ("N programs of X size in total"), an honest sizing note
+/// while folder measures are pending, and a size-unknown count when
+/// the total is known-only. Never claims a total over pending entries.
+pub fn main_stats_text(s: AppState) -> str {
+    let count = s.order.len()
+    let pending = size_pending(s)
+    let base = if s.query.len() > 0u64 {
+        if count == 1u64 { "1 match" } else { "$count matches" }
+    } else if count == 1u64 { "1 program" } else { "$count programs" }
+    let range = if pending { base } else {
+        let total = "$base of ${format_bytes(main_total_bytes(s))} size in total"
+        let unk = size_unknown_count(s)
+        if unk > 0u64 { "$total · $unk size unknown" } else { total }
+    }
+    let stats = if s.store_tab { "$range · Store" } else if s.hide_ms { "$range · Microsoft hidden" } else { range }
+    if pending { "$stats · sizing folders…" } else { stats }
+}
+
+fn detail_head_sized(a: AppEntry, disp_size: u64) -> str {
+    let bits: Vec<str> = [a.name.clone()]
+    if a.publisher.trim().len() > 0 { bits.push(a.publisher.trim().clone()) }
+    if a.version.trim().len() > 0 { bits.push(a.version.trim().clone()) }
+    if disp_size > 0 { bits.push(size_label(disp_size)) }
+    if a.install_date.trim().len() > 0 { bits.push(a.install_date.trim().clone()) }
+    std.text.join(bits, " · ")
+}
+
+/// Detail head with the effective (registry-or-folder) size.
+fn detail_head_eff(s: AppState, ix: u64) -> str {
+    let a = s.apps[ix]
+    detail_head_sized(a, effective_size_of(s, ix))
+}
+
+test "detail head omits unreported metadata instead of empty separators" {
+    let a = ux_sample_app(0u64)
+    assert detail_head_sized(a, a.size_bytes) == "Sample App 0 · Contoso · 1.0.0 · 1.0 MB · 2026-01-15"
+    a.publisher = ""
+    a.version = ""
+    a.size_bytes = 0
+    a.install_date = ""
+    assert detail_head_sized(a, a.size_bytes) == "Sample App 0"
+}
+
+fn detail_pane(mut v: ui.View<UiMsg>, s: AppState) {
+    let pane = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    v.col("detail", ui.Box { w: .Fill, h: .Fixed(46.0), gap: 2.0, pad: ui.Insets.xy(10.0, 4.0), style: pane }) { mut v =>
+        if s.selected < s.apps.len() {
+            let a = s.apps[s.selected]
+            let head = detail_head_eff(s, s.selected)
+            txt(mut v, "detail-head", clip_to_px(mut v, head, v.width(), 11.0, ui.FACE_SEMIBOLD, false), 11.0, ui.FACE_SEMIBOLD, CREAM)
+            let path = if a.install_location.len() > 0u64 { a.install_location.clone() }
+                else { if a.uninstall_string.len() > 0u64 { a.uninstall_string } else { friendly_source(a.source) } }
+            v.row("path-actions", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
+                cell(mut v, "detail-path", clip_to_px(mut v, path, v.width() - 130.0, 10.0, ui.FACE_MONO, true), ui.Sizing.Fill, 10.0, ui.FACE_MONO, MAUVE)
+                if a.install_location.len() > 0 {
+                    flat_btn(mut v, "folder", "View folder", .Fixed { pt: 90.0 }, 20.0, 10.0, false, false, UiMsg.MenuAction { id: 18u8 })
+                }
+            }
+        }
+    }
+    divider(mut v, "detail-rule", LINE)
+}
+
+/// Compact one-line detail strip for small widths (< 680 pt): the pane
+/// above hides there, which would lose the selection's name/publisher/
+/// size entirely; this keeps the effective-size head visible.
+fn compact_detail(mut v: ui.View<UiMsg>, s: AppState) {
+    let pane = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    v.row("detail-compact", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: pane }) { mut v =>
+        cell(mut v, "detail-compact-head", clip_to_px(mut v, detail_head_eff(s, s.selected), v.width() - 20.0, 11.0, ui.FACE_SEMIBOLD, false), ui.Sizing.Fill, 11.0, ui.FACE_SEMIBOLD, CREAM)
+    }
+    divider(mut v, "detail-compact-rule", LINE)
+}
+
+fn col_fixed(w: f32, date_w: f32) -> f32 {
+    // 10 px pad each side + 16 px icon + 5 gaps + 2 drag splits (4 px each).
+    w - 64.0 - date_w
+}
+
+fn main_cols(s: AppState, w: f32) -> (f32, f32, f32) {
+    let date_w = clamp_col(if s.col_date > 0.0 { s.col_date } else { 104.0 }, 88.0, 180.0)
+    let avail = col_fixed(w, date_w)
+    let size_w = clamp_col(if s.col_size > 0.0 { s.col_size } else { 72.0 }, 52.0, avail - 80.0)
+    let name_w = clamp_col(if s.col_name > 0.0 { s.col_name } else { avail - size_w }, 80.0, avail - size_w)
+    (size_w, date_w, name_w)
+}
+
+fn col_split(mut v: ui.View<UiMsg>, key: str, col: u8) {
+    let st = v.style(ui.Style {
+        bg: .Some(LINE), hover_bg: .Some(BLOOD), pressed_bg: .Some(DEEPRED),
+        radius: 1.0, ..ui.Style.plain()
+    })
+    let total_w = v.width()
+    v.rect(key, ui.Box { w: .Fixed(4.0), h: .Fixed(26.0), style: st })
+    v.on_drag(|ev: ui.DragEvent| -> Option<UiMsg> {
+        if ev.kind is ui.DragKind.Start || ev.kind is ui.DragKind.Move || ev.kind is ui.DragKind.End {
+            Option.Some(UiMsg.DragCol { col, ev, total_w })
+        } else { Option.None }
+    })
+}
+fn table_head(mut v: ui.View<UiMsg>, s: AppState) {
+    let head = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    let (size_w, date_w, name_w) = main_cols(s, v.width())
+    v.row("col-head", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: head }) { mut v =>
+        head_text(mut v, "h-icon", "", ui.Sizing.Fixed { pt: 16.0 })
+        head_button(mut v, "h-name", "Name", ui.Sizing.Fixed { pt: name_w }, 0u8, s.sort_col, s.sort_desc)
+        col_split(mut v, "split-size", 1u8)
+        head_button(mut v, "h-size", "Size", ui.Sizing.Fixed { pt: size_w }, 2u8, s.sort_col, s.sort_desc)
+        col_split(mut v, "split-date", 2u8)
+        head_button(mut v, "h-date", "Installed On", ui.Sizing.Fixed { pt: date_w }, 3u8, s.sort_col, s.sort_desc)
+    }
+    divider(mut v, "head-rule", LINE)
+}
+
+/// Lean passive search field in the footer: shows the live type-to-find
+/// query (or the placeholder), with a clear button while filtering.
+/// The root keeps keyboard focus, so typing anywhere appends exactly as
+/// before; the post-close on_input forwards text that lands on the box
+/// itself to the same TypeFind path, so a click here can never swallow
+/// or double a keystroke. No caret, no animation.
+fn search_box(mut v: ui.View<UiMsg>, s: AppState, small: bool) {
+    let box_w = if small { 160.0 } else { 240.0 }
+    let st = v.style(ui.Style {
+        bg: .Some(VOID),
+        hover_bg: .Some(PANEL),
+        border: .Some(if s.find_active { BLOOD } else { LINE }),
+        border_w: 1.0,
+        radius: 4.0,
+        ..ui.Style.plain()
+    })
+    v.row("search-box", ui.Box { w: .Fixed(box_w), h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+        if s.query.len() > 0u64 {
+            let shown = if s.find_active { "${s.query.clone()}|" } else { s.query.clone() }
+            txt(mut v, "search-text", clip_to_px(mut v, shown, box_w - 40.0, 11.0, ui.FACE_REGULAR, false), 11.0, ui.FACE_REGULAR, PALE)
+            flat_btn(mut v, "search-clear", "×", .Fixed { pt: 20.0 }, 20.0, 11.0, false, false, UiMsg.Search { text: "" })
+        } else {
+            txt(mut v, "search-text", "Type to find a program", 11.0, ui.FACE_REGULAR, MAUVE)
+        }
+    }
+    v.on_input(|move e| -> ui.Reply<UiMsg> {
+        match e.kind {
+            ui.InputKind.Text { text } => {
+                if e.mods.cmd || e.mods.ctrl || e.mods.opt { ui.Reply.Pass }
+                else { ui.Reply.Send(UiMsg.TypeFind { text: text.clone() }) }
+            }
+            ui.InputKind.Key { key: ui.KeyIn.Space, .. } => {
+                if e.mods.cmd || e.mods.ctrl || e.mods.opt { ui.Reply.Pass }
+                else { ui.Reply.Send(UiMsg.TypeFind { text: " " }) }
+            }
+            _ => ui.Reply.Pass,
+        }
+    })
+}
+
+fn status_bar(mut v: ui.View<UiMsg>, s: AppState, small: bool) {
+    let bar = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    let filtered = (!s.store_tab && s.show_components) || s.hide_ms || s.large || s.query.len() > 0
+    let stats = main_stats_text(s)
+    v.row("status", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
+        txt(mut v, "stats", stats, 11.5, ui.FACE_MEDIUM, PALE)
+        search_box(mut v, s, small)
+        if filtered {
+            flat_btn(mut v, "reset", "Clear all", .Fixed { pt: 68.0 }, 24.0, 11.0, false, false, UiMsg.MenuAction { id: 17u8 })
+        }
+        if s.batch_busy {
+            flat_btn(mut v, "batch-cancel", "Cancel batch", .Fixed { pt: 96.0 }, 24.0, 11.0, false, false, UiMsg.BatchCancel)
+        } else if s.batch_pick {
+            flat_btn(mut v, "batch-run", "Run batch (${s.batch_selected.len()})", .Fixed { pt: 96.0 }, 24.0, 11.0, true, s.batch_selected.len() == 0u64, UiMsg.BatchRun { force: false })
+            let force_label = if s.batch_confirm { "Confirm force batch (${s.batch_selected.len()})" } else { "Force batch (${s.batch_selected.len()})" }
+            let force_w = if s.batch_confirm { 168.0 } else { 108.0 }
+            flat_btn(mut v, "batch-force", force_label, .Fixed { pt: force_w }, 24.0, 11.0, false, s.batch_selected.len() == 0u64, UiMsg.BatchRun { force: true })
+        }
+        let info = if s.status.len() > 0 { s.status.clone() } else if small { access_label(s.access_mode) }
+            else { "${access_label(s.access_mode)} · ${format_bytes(s.visible_bytes)} · ${format_ms(s.inventory_ms)}" }
+        let right = v.style(ui.Style { color: .Some(MAUVE), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, ui.TextAlign.Right), ..ui.Style.plain() })
+        v.text_box("info", clip_to_px(mut v, info, v.width() - 448.0, 12.0, ui.FACE_REGULAR, false), .Fill, .Hug, right)
+    }
+}
+pub fn draw_main(s: AppState, mut v: ui.View<UiMsg>) {
+    let w = v.width()
+    let small = w < 680.0
+    let compact = w < 940.0
+    v.key(ui.KeyIn.F { n: 5u8 }, ui.Mods {}, UiMsg.Refresh)
+    // Ctrl+F only keeps type-to-find focus (root stays focused); the
+    // visible search field is the passive footer box in status_bar.
+    v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, UiMsg.FocusSearch)
+    v.key(ui.KeyIn.Escape, ui.Mods {}, UiMsg.MenuClose)
+    v.key(ui.KeyIn.Backspace, ui.Mods {}, UiMsg.TypeFindBackspace)
+    if s.selected < s.apps.len() {
+        v.key(ui.KeyIn.Delete, ui.Mods { shift: true }, UiMsg.Uninstall { row: s.selected, force: true })
+        // Geek parity: Ctrl+E opens the install folder, Ctrl+R the registry entry.
+        v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { cmd: true }, UiMsg.MenuAction { id: 18u8 })
+        v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true }, UiMsg.MenuAction { id: 20u8 })
+    }
+    // Single window-wide F10 binding: caption.c selects the row under the
+    // right-click pointer through a normal click, then posts F10. A per-row
+    // hover-gated F10 binding produced duplicate KeyBind ids that dropped the
+    // context menu on most rows.
+    v.key(ui.KeyIn.F { n: 10u8 }, ui.Mods {}, UiMsg.Menu { menu: 5u8 })
+    if s.selected < s.apps.len() {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, UiMsg.Context { row: s.selected })
+    }
+    let root = v.style(ui.Style { bg: .Some(VOID), ..ui.Style.plain() })
+    // Type-to-find: a focused root captures printable text immediately. The
+    // depth window owns its own draw, so typing never reaches this handler
+    // while a depth dialog is open; export uses an owned Bleed panel.
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.on_input(|move e| -> ui.Reply<UiMsg> {
+            match e.kind {
+                ui.InputKind.Text { text } => {
+                    if e.mods.cmd || e.mods.ctrl || e.mods.opt { ui.Reply.Pass }
+                    else { ui.Reply.Send(UiMsg.TypeFind { text: text.clone() }) }
+                }
+                ui.InputKind.Key { key: ui.KeyIn.Space, .. } => {
+                    if e.mods.cmd || e.mods.ctrl || e.mods.opt { ui.Reply.Pass }
+                    else { ui.Reply.Send(UiMsg.TypeFind { text: " " }) }
+                }
+                _ => ui.Reply.Pass,
+            }
+        })
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            top_bar(mut v, s, compact)
+            table_head(mut v, s)
+            v.stack("results-wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let start = s.page_start
+                let at = s.rows.shown()
+                let g = v.open_list("results-$start", ui.Box { w: .Fill, h: .Fill }, at)
+                if !v.is_probe || ui.engine.probe_enter(v) {
+                    table_rows_window(mut v, s, at)
+                }
+                v.end(move g)
+                v.on_input(|move e| -> ui.Reply<UiMsg> {
+                    match e.kind {
+                        ui.InputKind.Wheel { dy, .. } => ui.Reply.Send(UiMsg.Scroll { dy }),
+                        ui.InputKind.Key { key: ui.KeyIn.F { n: 10u8 }, .. } => ui.Reply.Send(UiMsg.Menu { menu: 5u8 }),
+                        _ => ui.Reply.Pass,
+                    }
+                })
+                scrollbar_bar(mut v, s)
+            }
+            if !small && s.selected < s.apps.len() {
+                detail_pane(mut v, s)
+            }
+            if small && s.selected < s.apps.len() {
+                compact_detail(mut v, s)
+            }
+            status_bar(mut v, s, small)
+        }
+    }
+}
+
+// ---- Live virtualized row renderer (WinUI ItemsRepeater / ui.VList equivalent) ----
+// draw_main declares only s.rows.shown() rows; native wheel deltas reach UiMsg.Scroll
+// through on_input on the list container and advance s.rows in handle_msg.
+
+pub const MAIN_ROW_H: f32 = 30.0
+pub const ROW_OVERSCAN: u64 = 4u64
+
+/// Detail pane height (46pt pane + 1pt divider) shown under the results
+/// list whenever a row is selected at width >= 680pt.
+pub const DETAIL_PANE_H: f32 = 47.0
+
+/// Compact detail strip height (24pt strip + 1pt divider) shown under
+/// the results list whenever a row is selected below 680pt.
+pub const COMPACT_DETAIL_H: f32 = 25.0
+
+/// Scrollbar geometry for the results viewport: (visible, thumb_y,
+/// thumb_h). The thumb is proportional with a 28pt minimum, positioned
+/// by clamped scroll offset; hidden when everything fits. Pure f32 math
+/// per draw from the existing VList offset/length — no inventory cost.
+priv fn scrollbar_geom(offset_pt: f32, view_pt: f32, total_pt: f32, track_pt: f32) -> (bool, f32, f32) {
+    if track_pt <= 0.0 || view_pt <= 0.0 || total_pt <= view_pt { return (false, 0.0, 0.0) }
+    let thumb_h_raw = track_pt * view_pt / total_pt
+    let thumb_h = if thumb_h_raw < 28.0 { 28.0 } else if thumb_h_raw > track_pt { track_pt } else { thumb_h_raw }
+    let span = total_pt - view_pt
+    let off = if offset_pt < 0.0 { 0.0 } else if offset_pt > span { span } else { offset_pt }
+    let thumb_y = if span > 0.0 { (track_pt - thumb_h) * off / span } else { 0.0 }
+    (true, thumb_y, thumb_h)
+}
+
+/// Scrollbar drag mapping: pointer travel across the free track maps
+/// linearly onto the scrollable content span, clamped at both ends.
+priv fn scrollbar_drag_target(base_pt: f32, dy: f32, track_pt: f32, thumb_pt: f32, total_pt: f32, view_pt: f32) -> f32 {
+    let span = total_pt - view_pt
+    let max_off = if span > 0.0 { span } else { 0.0 }
+    let base = if base_pt < 0.0 { 0.0 } else if base_pt > max_off { max_off } else { base_pt }
+    let travel = track_pt - thumb_pt
+    if travel <= 0.0 || span <= 0.0 { return base }
+    let target = base + dy * span / travel
+    if target < 0.0 { 0.0 } else if target > span { span } else { target }
+}
+
+/// Visible scrollbar at the right edge of the results viewport: a 12pt
+/// track overlaid on the list (list geometry untouched), thumb dragged
+/// through UiMsg.ScrollDrag. The track height proxy is rows_view_h minus
+/// the detail pane when one is showing (the pane takes real height out
+/// of the Fill results-wrap), so the thumb never overflows the track.
+/// Drawn only on overflow.
+fn scrollbar_bar(mut v: ui.View<UiMsg>, s: AppState) {
+    let total_pt = rows_count(s).to_f32() * MAIN_ROW_H
+    let detail_h = if s.selected < s.apps.len() { if v.width() >= 680.0 { DETAIL_PANE_H } else { COMPACT_DETAIL_H } } else { 0.0 }
+    let view_pt = s.rows_view_h - detail_h
+    let offset_pt = ui.engine.points(s.rows.offset())
+    let (vis, thumb_y, thumb_h) = scrollbar_geom(offset_pt, view_pt, total_pt, view_pt)
+    if !vis { return }
+    let track_st = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    let thumb_st = v.style(ui.Style {
+        bg: .Some(LINE), hover_bg: .Some(LINE2), pressed_bg: .Some(DEEPRED),
+        radius: 2.0, ..ui.Style.plain()
+    })
+    v.row("sb-row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("sb-pad", ui.Sizing.Fill, ui.Sizing.Fill)
+        v.col("sb-track", ui.Box { w: .Fixed(12.0), h: .Fill, style: track_st }) { mut v =>
+            v.spacer("sb-top", ui.Sizing.Fixed { pt: 12.0 }, ui.Sizing.Fixed { pt: thumb_y })
+            v.rect("sb-thumb", ui.Box { w: .Fixed(12.0), h: .Fixed(thumb_h), style: thumb_st })
+            v.on_drag(|ev: ui.DragEvent| -> Option<UiMsg> {
+                if ev.kind is ui.DragKind.Start || ev.kind is ui.DragKind.Move || ev.kind is ui.DragKind.End {
+                    Option.Some(UiMsg.ScrollDrag { ev, base_pt: offset_pt, track_pt: view_pt, thumb_pt: thumb_h, total_pt, view_pt })
+                } else { Option.None }
+            })
+            v.spacer("sb-bot", ui.Sizing.Fixed { pt: 12.0 }, ui.Sizing.Fill)
+        }
+    }
+}
+
+/// Pure window calculation: visible rows plus `over` rows of overscan on each edge.
+priv fn visible_row_window(scroll_pt: f32, viewport_h: f32, count: u64, over: u64) -> (u64, u64) {
+    let first_visible = if scroll_pt <= 0.0 { 0u64 } else { (scroll_pt / MAIN_ROW_H).to_u64() }
+    let visible = if viewport_h <= 0.0 { 1u64 } else { (viewport_h / MAIN_ROW_H).ceil().to_u64() }
+    let raw_first = if first_visible > over { first_visible - over } else { 0u64 }
+    let first = if raw_first > count { count } else { raw_first }
+    let last = first_visible + visible + over
+    let end = if last > count { count } else { last }
+    (first, end)
+}
+
+/// Order-slot window whose icons to extract now: the exact range the
+/// VList realizes for drawing (rows.shown) plus an 8-row margin on
+/// each edge, so off-screen rows never pay extraction cost until
+/// scrolled into view. (Derived from shown(), not raw offsets:
+/// rows_view_h arrives in engine units and would inflate the window.)
+pub fn icon_visible_window(s: AppState) -> (u64, u64) {
+    let at = s.rows.shown()
+    let count = rows_count(s)
+    let first = if at.first > 8u64 { at.first - 8u64 } else { 0u64 }
+    let first = if first > count { count } else { first }
+    let end = if at.end + 8u64 > count { count } else { at.end + 8u64 }
+    (first, end)
+}
+
+pub fn main_rows_new(count: u64, view_h: f32, over: u64) -> ui.VList {
+    let hs: Vec<i64> = []
+    let heads: Vec<bool> = []
+    let i: u64 = 0
+    while i < count {
+        hs.push(ui.engine.units(MAIN_ROW_H))
+        heads.push(false)
+        i = i + 1
+    }
+    ui.VList.from(count, 0u64, hs, heads, view_h, over.to_f32() * MAIN_ROW_H)
+}
+
+priv fn main_rows_shown(r: ui.VList) -> ui.ListAt {
+    r.shown()
+}
+
+fn row_styles(mut v: ui.View<UiMsg>) -> (ui.StyleId, ui.StyleId, ui.StyleId) {
+    let row_even = v.style(ui.Style {
+        bg: .Some(VOID),
+        hover_bg: .Some(PANEL),
+        pressed_bg: .Some(TILE),
+        pad: ui.Insets.xy(10.0, 0.0),
+        clip_children: true,
+        ..ui.Style.plain()
+    })
+    let row_odd = v.style(ui.Style {
+        bg: .Some(TILE),
+        hover_bg: .Some(PANEL),
+        pressed_bg: .Some(TILE),
+        pad: ui.Insets.xy(10.0, 0.0),
+        clip_children: true,
+        ..ui.Style.plain()
+    })
+    let row_sel = v.style(ui.Style {
+        bg: .Some(LINE),
+        border: .Some(BLOOD),
+        border_w: 1.0,
+        hover_bg: .Some(PANEL),
+        pressed_bg: .Some(TILE),
+        pad: ui.Insets.xy(10.0, 0.0),
+        clip_children: true,
+        ..ui.Style.plain()
+    })
+    (row_even, row_odd, row_sel)
+}
+
+fn one_row(mut v: ui.View<UiMsg>, s: AppState, idx: u64, shown: u64, slot: u64,
+           size_w: f32, date_w: f32, name_w: f32,
+           row_even: ui.StyleId, row_odd: ui.StyleId, row_sel: ui.StyleId) {
+    let a = s.apps[idx]
+    let rs = if s.batch_selected.contains(idx) || s.selected == idx { row_sel }
+        else if shown % 2u64 == 1u64 { row_odd } else { row_even }
+    let g = v.open_row_at("app-row", idx, ui.Box {
+        w: .Fill, h: .Fixed(ROW_H), gap: 4.0, align: .Center, style: rs
+    })
+    let ic: Option<ui.ImageId> = if slot < s.icon_ids.len() { Option.Some(s.icon_ids[slot]) } else { Option.None }
+    app_icon(mut v, "a-icon-$idx", a.name, 16.0, ic)
+    cell(mut v, "a-name-$idx", clip_to_px(mut v, a.name, name_w, 11.5, ui.FACE_SEMIBOLD, false), ui.Sizing.Fixed { pt: name_w }, 11.5, ui.FACE_SEMIBOLD, CREAM)
+    v.spacer("row-split-size-$idx", ui.Sizing.Fixed { pt: 4.0 }, ui.Sizing.Hug)
+    cell(mut v, "a-size-$idx", size_label(effective_size_of(s, idx)), ui.Sizing.Fixed { pt: size_w }, 11.5, ui.FACE_TABULAR_MONO, MAUVE)
+    v.spacer("row-split-date-$idx", ui.Sizing.Fixed { pt: 4.0 }, ui.Sizing.Hug)
+    cell(mut v, "a-date-$idx", format_date(a.install_date), ui.Sizing.Fixed { pt: date_w }, 11.5, ui.FACE_TABULAR_MONO, PALE)
+    v.end(move g)
+    // Modifier-aware selection: on_input after the row closes sees the full
+    // event, mods included (on_click would drop Ctrl/Shift). On Windows the
+    // shell maps physical Ctrl to mods.cmd (see shell_win.c win_current_mods).
+    v.on_input(|move e| -> ui.Reply<UiMsg> {
+        match e.kind {
+            ui.InputKind.Down { button, clicks: _ } => {
+                if button is ui.Button.Left {
+                    ui.Reply.Send(UiMsg.Select { row: idx, ctrl: e.mods.cmd || e.mods.ctrl, shift: e.mods.shift })
+                } else { ui.Reply.Pass }
+            }
+            // Wheel over a row stops at this handler; forward it to the same
+            // Scroll the list container would have sent.
+            ui.InputKind.Wheel { dy, .. } => ui.Reply.Send(UiMsg.Scroll { dy }),
+            _ => ui.Reply.Pass,
+        }
+    })
+}
+
+fn table_rows_window(mut v: ui.View<UiMsg>, s: AppState, at: ui.ListAt) {
+    let (row_even, row_odd, row_sel) = row_styles(mut v)
+    let (size_w, date_w, name_w) = main_cols(s, v.width())
+    let order = s.order
+    let shown = s.page_start
+    let slot = at.first
+    while slot < at.end {
+        if slot < order.len() {
+            one_row(mut v, s, order[slot], shown + slot, slot,
+                size_w, date_w, name_w, row_even, row_odd, row_sel)
+        }
+        slot = slot + 1
+    }
+    if order.len() == 0u64 {
+        txt(mut v, "empty-main", main_empty_text(s), 12.0, ui.FACE_MEDIUM, PALE)
+    }
+}
+
+// ---- Offscreen layout / virtualization harness ----
+
+priv fn ux_sample_app(n: u64) -> AppEntry {
+    AppEntry {
+        name: "Sample App $n",
+        publisher: if n % 3u64 == 0u64 { "Contoso" } else if n % 3u64 == 1u64 { "Fabrikam" } else { "Microsoft Corporation" },
+        version: "1.0.0",
+        install_location: "C:\\Program Files\\Sample $n",
+        display_icon: "",
+        uninstall_string: "",
+        quiet_uninstall: "",
+        msi: n % 5u64 == 0u64,
+        source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\sample-$n",
+        size_bytes: (n + 1u64) * 1048576u64,
+        install_date: "2026-01-15",
+    }
+}
+
+priv fn ux_sample_state(n: u64) -> AppState {
+    let s = empty_state()
+    let i: u64 = 0
+    while i < n {
+        s.apps.push(ux_sample_app(i))
+        s.order.push(i)
+        i = i + 1
+    }
+    s.loading = false
+    s.selected = std.u64.MAX
+    rebuild_rows(mut s)
+    s
+}
+
+// Test-only pre-virtualization baseline (v.scroll + full page) for geometry parity.
+priv fn ux_full_rows(mut v: ui.View<UiMsg>, s: AppState) {
+    let order = s.order
+    let (row_even, row_odd, row_sel) = row_styles(mut v)
+    let (size_w, date_w, name_w) = main_cols(s, v.width())
+    let i: u64 = 0
+    while i < order.len() {
+        one_row(mut v, s, order[i], i, i, size_w, date_w, name_w, row_even, row_odd, row_sel)
+        i = i + 1
+    }
+    if order.len() == 0u64 {
+        txt(mut v, "empty-main", main_empty_text(s), 12.0, ui.FACE_MEDIUM, PALE)
+    }
+}
+
+priv fn ux_full_layout_draw(s: AppState, mut v: ui.View<UiMsg>) {
+    let small = v.width() < 680.0
+    let compact = v.width() < 940.0
+    let root = v.style(ui.Style { bg: .Some(VOID), ..ui.Style.plain() })
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            top_bar(mut v, s, compact)
+            table_head(mut v, s)
+            let start = s.page_start
+            v.stack("results-wrap", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scroll("results-$start", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    ux_full_rows(mut v, s)
+                }
+            }
+            if !small && s.selected < s.apps.len() { detail_pane(mut v, s) }
+            if small && s.selected < s.apps.len() { compact_detail(mut v, s) }
+            status_bar(mut v, s, small)
+        }
+    }
+}
+
+priv fn ux_layout_draw(s: AppState, mut v: ui.View<UiMsg>) {
+    draw_main(s, mut v)
+}
+
+priv fn ux_count_rows(w: ui.Scene<UiMsg>, results: ui.Id, limit: u64) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = 0
+    while i < limit {
+        count = if w.rect_of(results.child("app-row").index(i)) is .Some(_) { count + 1u64 } else { count }
+        i = i + 1
+    }
+    count
+}
+
+test "virtual row window math covers viewport with overscan and clamps" {
+    assert MAIN_ROW_H == ROW_H
+    assert ROW_OVERSCAN == 4u64
+    let a = visible_row_window(0.0, 675.0, 120u64, 4u64)
+    assert a == (0u64, 27u64)
+    let b = visible_row_window(300.0, 675.0, 120u64, 4u64)
+    assert b == (6u64, 37u64)
+    let c = visible_row_window(2700.0, 675.0, 120u64, 4u64)
+    assert c == (86u64, 117u64)
+    let d = visible_row_window(6000.0, 675.0, 120u64, 4u64)
+    assert d == (120u64, 120u64)
+    let e = visible_row_window(0.0, 675.0, 463u64, 4u64)
+    assert e == (0u64, 27u64)
+    let f = visible_row_window(0.0, 0.0, 463u64, 4u64)
+    assert f == (0u64, 5u64)
+}
+
+test "scrollbar geometry hides when content fits and thumbs proportionally" {
+    let (hidden, _, _) = scrollbar_geom(0.0, 675.0, 600.0, 675.0)
+    assert !hidden
+    let (no_track, _, _) = scrollbar_geom(0.0, 675.0, 5880.0, 0.0)
+    assert !no_track
+    let (vis, y0, th) = scrollbar_geom(0.0, 675.0, 3600.0, 675.0)
+    assert vis && y0 == 0.0 && th > 126.0 && th < 127.0
+    let (vis_max, y_max, th_max) = scrollbar_geom(2925.0, 675.0, 3600.0, 675.0)
+    assert vis_max && th_max == th && y_max + th_max == 675.0
+    let (vis_over, y_over, _) = scrollbar_geom(99999.0, 675.0, 3600.0, 675.0)
+    assert vis_over && y_over == y_max
+    let (vis_neg, y_neg, _) = scrollbar_geom(-50.0, 675.0, 3600.0, 675.0)
+    assert vis_neg && y_neg == 0.0
+    let (_, y_mid, _) = scrollbar_geom(1462.5, 675.0, 3600.0, 675.0)
+    assert y_mid > 274.0 && y_mid < 275.0
+    let (vis_min, _, th_min) = scrollbar_geom(0.0, 675.0, 150000.0, 675.0)
+    assert vis_min && th_min == 28.0
+}
+
+test "scrollbar drag target maps travel onto content span clamped" {
+    assert scrollbar_drag_target(0.0, 0.0, 675.0, 126.5625, 3600.0, 675.0) == 0.0
+    assert scrollbar_drag_target(0.0, 548.4375, 675.0, 126.5625, 3600.0, 675.0) == 2925.0
+    assert scrollbar_drag_target(0.0, 99999.0, 675.0, 126.5625, 3600.0, 675.0) == 2925.0
+    assert scrollbar_drag_target(1000.0, -99999.0, 675.0, 126.5625, 3600.0, 675.0) == 0.0
+    assert scrollbar_drag_target(500.0, 100.0, 675.0, 675.0, 3600.0, 675.0) == 500.0
+    assert scrollbar_drag_target(500.0, 100.0, 675.0, 126.5625, 600.0, 675.0) == 0.0
+}
+
+test "icon visible window is bounded to shown rows plus margin" {
+    let s = empty_state()
+    let i: u64 = 0
+    while i < 464u64 { s.apps.push(ux_sample_app(i)); i = i + 1u64 }
+    rebuild_order(mut s)
+    let (first, end) = icon_visible_window(s)
+    assert first == 0u64 && end > 0u64 && end <= 48u64
+    scroll_rows(mut s, 1500.0)
+    let (first2, end2) = icon_visible_window(s)
+    assert first2 > 0u64 && end2 > first2 && end2 - first2 <= 48u64
+}
+
+test "live draw_main realizes windowed geometry identical to full layout at 588 and 1200 pt" {
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    for vw in [588.0f32, 1200.0f32] {
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let head = ui.key("root").child("main").child("col-head")
+        let status_id = ui.key("root").child("main").child("status")
+        let results = ui.key("root").child("main").child("results-wrap").child("results-0")
+        for dy in [0.0f32, 270.0f32, 900.0f32, 2700.0f32] {
+            let full = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+            full.prefer(.Instant)
+            let _ = full.step_outline_with(s, mut sh, text, ux_full_layout_draw)
+            if dy > 0.0 {
+                let _ = full.eph.scroll_by(results, dy, MAX_MAIN_ROWS.to_f32() * MAIN_ROW_H, 0u64)
+                let _ = full.step_outline_with(s, mut sh, text, ux_full_layout_draw)
+            }
+            let live_s = ux_sample_state(MAX_MAIN_ROWS)
+            scroll_rows(mut live_s, dy)
+            let at = main_rows_shown(live_s.rows)
+            let virt = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+            virt.prefer(.Instant)
+            let _ = virt.step_outline_with(live_s, mut sh, text, ux_layout_draw)
+            assert full.rect_of(head) == virt.rect_of(head)
+            assert full.rect_of(status_id) == virt.rect_of(status_id)
+            assert full.rect_of(results) == virt.rect_of(results)
+            let full_rows = ux_count_rows(full, results, MAX_MAIN_ROWS)
+            let virt_rows = ux_count_rows(virt, results, MAX_MAIN_ROWS)
+            assert full_rows == MAX_MAIN_ROWS
+            assert virt_rows >= 24u64 && virt_rows <= 32u64
+            let want_full = 998u64
+            let want_virt = if dy == 0.0 { 260u64 } else { 292u64 }
+            assert full.node_count() == want_full
+            assert virt.node_count() == want_virt
+            let (wfirst, wend) = visible_row_window(dy, 675.0, MAX_MAIN_ROWS, ROW_OVERSCAN)
+            assert at.first == wfirst && at.end == wend
+            assert at.end > at.first
+            let r: u64 = at.first
+            while r < at.end {
+                let row_id = results.child("app-row").index(r)
+                assert full.rect_of(row_id) == virt.rect_of(row_id)
+                assert full.rect_of(row_id.child("a-name-$r")) == virt.rect_of(row_id.child("a-name-$r"))
+                r = r + 1
+            }
+        }
+    }
+}
+
+test "virtualized list preserves selection and batch selection styling" {
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    s.selected = 7u64
+    s.batch_selected = [3u64, 19u64]
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let results = ui.key("root").child("main").child("results-wrap").child("results-0")
+    let virt = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    virt.prefer(.Instant)
+    let _ = virt.step_outline_with(s, mut sh, text, ux_layout_draw)
+    assert virt.rect_of(results.child("app-row").index(3)) is .Some(_)
+    assert virt.rect_of(results.child("app-row").index(7)) is .Some(_)
+    assert virt.rect_of(results.child("app-row").index(19)) is .Some(_)
+    assert !(virt.rect_of(results.child("app-row").index(60)) is .Some(_))
+}
+
+struct UxVirtualApp { s: AppState }
+
+priv fn ux_virtual_draw(a: UxVirtualApp, mut v: ui.View<UiMsg>) {
+    draw_main(a.s, mut v)
+}
+
+priv fn ux_virtual_on(mut a: UxVirtualApp, move msg: UiMsg, move cmds: ui.Cmds<UiMsg>) -> ui.Cmds<UiMsg> {
+    match msg {
+        UiMsg.Scroll { dy } => scroll_rows(mut a.s, dy)
+        UiMsg.ScrollDrag { ev, base_pt, track_pt, thumb_pt, total_pt, view_pt } => apply_scroll_drag(mut a.s, ev, base_pt, track_pt, thumb_pt, total_pt, view_pt)
+        _ => {}
+    }
+    cmds
+}
+
+test "native wheel scrolling updates live virtual rows with exact geometry parity" {
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    let parity_checks: u64 = 0
+    for vw in [588.0f32, 1200.0f32] {
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let head = ui.key("root").child("main").child("col-head")
+        let status_id = ui.key("root").child("main").child("status")
+        let results = ui.key("root").child("main").child("results-wrap").child("results-0")
+        let app = UxVirtualApp { s: s.clone() }
+        let w = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        w.prefer(.Instant)
+        let _ = w.step_outline_with(UxVirtualApp { s: app.s.clone() }, mut sh, text, ux_virtual_draw)
+        let full = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        full.prefer(.Instant)
+        let _ = full.step_outline_with(s, mut sh, text, ux_full_layout_draw)
+        let total = 0.0f32
+        let step = 0u64
+        while step < 3u64 {
+            w.input_with(mut app, ui.Input.Wheel { x: 200.0, y: 300.0, dy: 270.0 }, ux_virtual_draw, ux_virtual_on)
+            let _ = w.step_outline_with(UxVirtualApp { s: app.s.clone() }, mut sh, text, ux_virtual_draw)
+            total = total + 270.0
+            let _ = full.eph.scroll_by(results, 270.0, MAX_MAIN_ROWS.to_f32() * MAIN_ROW_H, 0u64)
+            let _ = full.step_outline_with(s, mut sh, text, ux_full_layout_draw)
+            let at = app.s.rows.shown()
+            let (first, end) = visible_row_window(total, 675.0, MAX_MAIN_ROWS, ROW_OVERSCAN)
+            assert at.first == first && at.end == end
+            assert full.rect_of(head) == w.rect_of(head)
+            assert full.rect_of(status_id) == w.rect_of(status_id)
+            assert full.rect_of(results) == w.rect_of(results)
+            let r: u64 = at.first
+            while r < at.end {
+                let row_id = results.child("app-row").index(r)
+                assert full.rect_of(row_id) == w.rect_of(row_id)
+                assert full.rect_of(row_id.child("a-name-$r")) == w.rect_of(row_id.child("a-name-$r"))
+                r = r + 1
+            }
+            assert w.node_count() * 2u64 < full.node_count()
+            parity_checks = parity_checks + 1
+            step = step + 1
+        }
+    }
+    assert parity_checks == 6u64
+}
+
+test "silent refresh restore helpers keep selection and page in range" {
+    let a = ux_sample_app(1u64)
+    let b = ux_sample_app(2u64)
+    b.source = "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Beta"
+    let apps: Vec<AppEntry> = [a.clone(), b.clone()]
+    assert index_of_source(apps.clone(), b.source.clone()) == 1u64
+    assert index_of_source(apps.clone(), "HKLM\\nope") == std.u64.MAX
+    assert apps_inventory_equal(apps.clone(), apps.clone())
+    let none: Vec<AppEntry> = []
+    assert apps_inventory_equal(none.clone(), none)
+    assert !apps_inventory_equal(apps.clone(), [a.clone()])
+    let changed_pub = b.clone()
+    changed_pub.publisher = "Someone Else"
+    assert !apps_inventory_equal(apps.clone(), [a.clone(), changed_pub])
+    let changed_size = b.clone()
+    changed_size.size_bytes = changed_size.size_bytes + 1u64
+    assert !apps_inventory_equal(apps.clone(), [a.clone(), changed_size.clone()])
+    let changed_uninstall = b.clone()
+    changed_uninstall.uninstall_string = "C:\\nope\\unins000.exe"
+    assert !apps_inventory_equal(apps.clone(), [a.clone(), changed_uninstall])
+    assert index_of_source(apps, "") == std.u64.MAX
+}
+
+test "rebuild_order preserves selection by source when visible" {
+    let s = empty_state()
+    s.apps = [
+        ux_sort_app("Bravo", "Zeta", 100u64, "2024-01-02"),
+        ux_sort_app("Alpha", "Beta", 0u64, "2023-12-31"),
+    ]
+    s.apps[0].source = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Bravo"
+    s.apps[1].source = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Alpha"
+    s.sort_col = 0u8
+    s.sort_desc = false
+    s.selected = 1u64
+    rebuild_order(mut s)
+    assert s.selected == 1u64
+    s.query = "bravo"
+    rebuild_order(mut s)
+    assert s.selected == std.u64.MAX
+}
+
+test "batch queue keys are stable sources" {
+    let a = ux_sample_app(1u64)
+    let b = ux_sample_app(2u64)
+    b.source = "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Beta"
+    let apps: Vec<AppEntry> = [a.clone(), b.clone()]
+    let queue = batch_queue_sources(apps.clone(), [0u64, 1u64, 99u64])
+    assert queue.len() == 2u64
+    assert queue[1] == b.source.clone()
+    assert batch_queue_sources(apps, []).len() == 0u64
+}
+
+priv fn ux_sort_app(name: str, publisher: str, size: u64, date: str) -> AppEntry {
+    let a = ux_sample_app(0u64)
+    a.name = name.clone()
+    a.publisher = publisher.clone()
+    a.size_bytes = size
+    a.install_date = date.clone()
+    a
+}
+
+test "inventory sorts name, size and date both ways with unknown sizes last" {
+    let s = empty_state()
+    s.apps = [
+        ux_sort_app("Bravo", "Zeta", 100u64, "2024-01-02"),
+        ux_sort_app("Alpha", "Beta", 0u64, "2023-12-31"),
+        ux_sort_app("Delta", "Alpha", 200u64, "2024-01-01"),
+        ux_sort_app("Charlie", "Acme", 50u64, ""),
+    ]
+    s.sort_col = 0u8
+    s.sort_desc = false
+    rebuild_order(mut s)
+    assert s.order == [1u64, 0u64, 3u64, 2u64]
+    s.sort_desc = true
+    rebuild_order(mut s)
+    assert s.order == [2u64, 3u64, 0u64, 1u64]
+    s.sort_col = 1u8
+    s.sort_desc = false
+    rebuild_order(mut s)
+    assert s.order == [1u64, 0u64, 3u64, 2u64]
+    s.sort_col = 2u8
+    s.sort_desc = false
+    rebuild_order(mut s)
+    assert s.order == [3u64, 0u64, 2u64, 1u64]
+    s.sort_desc = true
+    rebuild_order(mut s)
+    assert s.order == [2u64, 0u64, 3u64, 1u64]
+    s.sort_col = 3u8
+    s.sort_desc = false
+    rebuild_order(mut s)
+    assert s.order == [1u64, 2u64, 0u64, 3u64]
+    s.sort_desc = true
+    rebuild_order(mut s)
+    assert s.order == [0u64, 2u64, 1u64, 3u64]
+}
+
+test "same-day installs order by install time, date-only entries fall back to date" {
+    // 134129088000000000 ticks = 2026-01-15T00:00Z (see scan filetime_date
+    // tests); one hour is 36000000000 ticks. Display stays on install_date.
+    assert format_date("2026-12-27") == "Dec 27, 2026"
+    let base: u64 = 134129088000000000u64
+    let morning = ux_sort_app("Morning", "X", 0u64, "2026-01-15")
+    morning.install_time = base + 324000000000u64
+    let evening = ux_sort_app("Evening", "X", 0u64, "2026-01-15")
+    evening.install_time = base + 612000000000u64
+    let untimed_today = ux_sort_app("UntimedToday", "X", 0u64, "2026-01-15")
+    let yesterday = ux_sort_app("Yesterday", "X", 0u64, "2026-01-14")
+    let undated = ux_sort_app("Undated", "X", 0u64, "")
+    let s = empty_state()
+    s.apps = [morning, evening, untimed_today, yesterday, undated]
+    s.sort_col = 3u8
+    s.sort_desc = true
+    rebuild_order(mut s)
+    assert s.order == [1u64, 0u64, 2u64, 3u64, 4u64]
+    s.sort_desc = false
+    rebuild_order(mut s)
+    assert s.order == [3u64, 2u64, 0u64, 1u64, 4u64]
+}
+
+test "effective folder sizes fill the footer total honestly" {
+    let s = empty_state()
+    let known = ux_sort_app("Known", "X", 2000u64, "2026-01-01")
+    let folder = ux_sort_app("Folder", "X", 0u64, "2026-01-01")
+    folder.install_location = "C:\\Program Files\\FolderApp"
+    let mystery = ux_sort_app("Mystery", "X", 0u64, "2026-01-01")
+    mystery.install_location = ""
+    s.apps = [known.clone(), folder.clone(), mystery.clone()]
+    size_reset(mut s)
+    rebuild_order(mut s)
+    assert effective_size_of(s, 1u64) == 0u64
+    assert main_stats_text(s).contains("sizing folders")
+    assert !main_stats_text(s).contains("size in total")
+    s.folder_bytes[1] = 3000u64
+    s.folder_done[1] = true
+    s.folder_ok[1] = true
+    s.folder_done[2] = true
+    rebuild_order(mut s)
+    assert effective_size_of(s, 1u64) == 3000u64
+    assert effective_size_of(s, 0u64) == 2000u64
+    assert s.visible_bytes == 5000u64
+    assert main_stats_text(s) == "3 programs of 4.8 KB size in total · 1 size unknown"
+    assert size_label(effective_size_of(s, 1u64)) == "2.9 KB"
+    assert detail_head_eff(s, 1u64).contains("2.9 KB")
+    s.query = "folder"
+    rebuild_order(mut s)
+    assert main_stats_text(s) == "1 match of 2.9 KB size in total"
+    let one = empty_state()
+    one.apps = [known.clone()]
+    size_reset(mut one)
+    rebuild_order(mut one)
+    assert main_stats_text(one) == "1 program of 1.9 KB size in total"
+}
+
+test "row index rebuilds on search, sort, filter and refresh" {
+    let s = ux_sample_state(MAX_MAIN_ROWS + 20u64)
+    scroll_rows(mut s, 900.0)
+    assert s.rows.shown().first == 26u64
+    s.query = "Sample App 1"
+    rebuild_order(mut s)
+    let at = s.rows.shown()
+    assert at.first == 0u64 && at.end == main_rows_shown(main_rows_new(s.order.len(), 675.0, ROW_OVERSCAN)).end
+    scroll_rows(mut s, 600.0)
+    s.sort_col = 0u8
+    s.sort_desc = false
+    rebuild_order(mut s)
+    assert s.rows.shown().first == 0u64
+    scroll_rows(mut s, 300.0)
+    s.large = true
+    rebuild_order(mut s)
+    assert s.rows.shown().first == 0u64
+    let p = ux_sample_state(260u64)
+    rebuild_rows(mut p)
+    assert p.rows.len() == 260u64
+    assert p.rows.shown().first == 0u64
+    scroll_rows(mut p, 300.0)
+    assert p.rows.shown().first == 6u64
+}
+
+test "switching inventory scope does not shift the list frame" {
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    scroll_rows(mut s, 540.0)
+    let opened = s.clone()
+    opened.store_tab = true
+    for vw in [588.0f32, 1200.0f32] {
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let closed_w = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        closed_w.prefer(.Instant)
+        let _ = closed_w.step_outline_with(s, mut sh, text, ux_layout_draw)
+        let opened_w = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        opened_w.prefer(.Instant)
+        let _ = opened_w.step_outline_with(opened, mut sh, text, ux_layout_draw)
+        let results = ui.key("root").child("main").child("results-wrap").child("results-0")
+        assert closed_w.rect_of(ui.key("root").child("main").child("col-head")) == opened_w.rect_of(ui.key("root").child("main").child("col-head"))
+        assert closed_w.rect_of(ui.key("root").child("main").child("status")) == opened_w.rect_of(ui.key("root").child("main").child("status"))
+        assert closed_w.rect_of(results) == opened_w.rect_of(results)
+        assert closed_w.node_count() <= opened_w.node_count()
+        let at = s.rows.shown()
+        let r: u64 = at.first
+        while r < at.end {
+            assert closed_w.rect_of(results.child("app-row").index(r)) == opened_w.rect_of(results.child("app-row").index(r))
+            r = r + 1
+        }
+    }
+}
+
+struct UxKeyApp {
+    s: AppState,
+    contexts: Vec<u64>,
+}
+
+impl ui.App<UiMsg> for UxKeyApp {
+    fn draw(a: UxKeyApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxKeyApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.Context { row } => { a.s.status = "context"; a.contexts.push(row) }
+            UiMsg.Menu { .. } => { a.s.status = "menu" }
+            UiMsg.Select { .. } => { a.s.status = "select" }
+            _ => {}
+        }
+    }
+}
+
+struct UxMenuApp {
+    s: AppState,
+    menus: Vec<u8>,
+}
+
+impl ui.App<UiMsg> for UxMenuApp {
+    fn draw(a: UxMenuApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxMenuApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.Menu { menu } => { a.menus.push(menu) }
+            _ => {}
+        }
+    }
+}
+
+struct UxLiveMenuApp {
+    s: AppState,
+    menus: Vec<u8>,
+}
+
+impl ui.App<UiMsg> for UxLiveMenuApp {
+    fn draw(a: UxLiveMenuApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxLiveMenuApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.Select { row, .. } => { a.s.selected = row }
+            UiMsg.Menu { menu } => { a.menus.push(menu) }
+            _ => {}
+        }
+    }
+}
+
+test "live right-click sequence selects a row then F10 opens its context menu" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    assert s.selected == std.u64.MAX
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxLiveMenuApp { s: s, menus: [] }
+    let _ = w.step(app, mut sh, text)
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 7u64, ctrl: false, shift: false })
+    assert app.s.selected == 7u64
+    let _ = w.step(app, mut sh, text)
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.F { n: 10u8 }, mods: ui.Mods {} })
+    assert app.s.selected == 7u64
+    assert app.menus == [5u8]
+}
+
+test "F10 always opens the row context menu without hover or selection" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxMenuApp { s: s, menus: [] }
+    let _ = w.step(app, mut sh, text)
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.F { n: 10u8 }, mods: ui.Mods {} })
+    assert app.menus == [5u8]
+}
+
+test "Enter opens context menu only when a row is selected" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let idle = UxKeyApp { s: s.clone(), contexts: [] }
+    let _ = w.step(idle, mut sh, text)
+    let _ = w.input(mut idle, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} })
+    assert idle.contexts.len() == 0u64
+    assert idle.s.status == ""
+    assert !(w.wants_frame_now())
+
+    let s2 = ux_sample_state(MAX_MAIN_ROWS)
+    s2.selected = 7u64
+    let w2 = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w2.prefer(.Instant)
+    let sel = UxKeyApp { s: s2.clone(), contexts: [] }
+    let _ = w2.step(sel, mut sh, text)
+    let _ = w2.input(mut sel, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods {} })
+    assert sel.contexts == [7u64]
+    assert sel.s.status == "context"
+    assert w2.wants_frame_now()
+}
+test "selection and batch-pick state do not shift row or cell geometry" {
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    let sel = ux_sample_state(MAX_MAIN_ROWS)
+    sel.selected = 7u64
+    sel.batch_selected = [3u64, 19u64]
+    for vw in [588.0f32, 1200.0f32] {
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let w0 = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        w0.prefer(.Instant)
+        let _ = w0.step_outline_with(s, mut sh, text, ux_layout_draw)
+        let w1 = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        w1.prefer(.Instant)
+        let _ = w1.step_outline_with(sel, mut sh, text, ux_layout_draw)
+        let results = ui.key("root").child("main").child("results-wrap").child("results-0")
+        assert w0.rect_of(ui.key("root").child("main").child("col-head")) == w1.rect_of(ui.key("root").child("main").child("col-head"))
+        assert w0.rect_of(ui.key("root").child("main").child("status")) == w1.rect_of(ui.key("root").child("main").child("status"))
+        for r in [3u64, 7u64, 19u64, 20u64] {
+            let row = results.child("app-row").index(r)
+            assert w0.rect_of(row) == w1.rect_of(row)
+            assert w0.rect_of(row.child("a-name-$r")) == w1.rect_of(row.child("a-name-$r"))
+            assert w0.rect_of(row.child("a-size-$r")) == w1.rect_of(row.child("a-size-$r"))
+            assert w0.rect_of(row.child("a-date-$r")) == w1.rect_of(row.child("a-date-$r"))
+        }
+    }
+}
+struct UxFindApp {
+    s: AppState,
+    menus: Vec<u8>,
+}
+
+impl ui.App<UiMsg> for UxFindApp {
+    fn draw(a: UxFindApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxFindApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.Menu { menu } => { a.menus.push(menu) }
+            UiMsg.MenuHover { menu } => { if menu != 0u8 { a.menus.push(menu) } }
+            UiMsg.TypeFind { text } => {
+                a.s.query = query_append_text(a.s.query, text)
+                rebuild_order(mut a.s)
+            }
+            UiMsg.TypeFindBackspace => {
+                a.s.query = query_drop_last(a.s.query)
+                rebuild_order(mut a.s)
+            }
+            UiMsg.MenuClose => {
+                if a.s.query.len() > 0u64 { a.s.query = ""; rebuild_order(mut a.s) }
+                else { a.s.selected = std.u64.MAX }
+            }
+            UiMsg.Search { text } => {
+                a.s.query = text.clone()
+                rebuild_order(mut a.s)
+                a.s.selected = std.u64.MAX
+            }
+            _ => {}
+        }
+    }
+}
+
+test "main window has a lean footer search box and shows BLEED plus version pill plus File Action View Help" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(20u64)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, ux_layout_draw)
+    let main = ui.key("root").child("main")
+    assert !(w.rect_of(main.child("actions").child("search")) is .Some(_))
+    assert !(w.rect_of(ui.key("root").child("search")) is .Some(_))
+    let status = main.child("status")
+    let .Some(box_r) = w.rect_of(status.child("search-box")) else { assert false; return }
+    let .Some(status_r) = w.rect_of(status) else { assert false; return }
+    assert box_r.x >= status_r.x && box_r.x + box_r.w <= status_r.x + status_r.w
+    assert box_r.y >= status_r.y && box_r.y + box_r.h <= status_r.y + status_r.h
+    assert !(w.rect_of(status.child("search-box").child("search-clear")) is .Some(_))
+    assert w.rect_of(main.child("topbar").child("brand-box").child("brand")) is .Some(_)
+    assert w.rect_of(main.child("topbar").child("brand-box").child("version-pill")) is .Some(_)
+    let bar = main.child("menubar")
+    assert w.rect_of(bar.child("mb-file")) is .Some(_)
+    assert w.rect_of(bar.child("mb-action")) is .Some(_)
+    assert w.rect_of(bar.child("mb-view")) is .Some(_)
+    assert w.rect_of(bar.child("mb-help")) is .Some(_)
+    assert !(w.rect_of(bar.child("menu")) is .Some(_))
+    assert !(w.rect_of(bar.child("uninstall")) is .Some(_))
+    assert !(w.rect_of(main.child("topbar").child("menu")) is .Some(_))
+    assert !(w.rect_of(main.child("topbar").child("uninstall")) is .Some(_))
+    assert w.rect_of(main.child("topbar").child("cap-main-min")) is .Some(_)
+    assert w.rect_of(main.child("topbar").child("cap-main-max")) is .Some(_)
+    assert w.rect_of(main.child("topbar").child("cap-main-close")) is .Some(_)
+    let picked = ux_sample_state(20u64)
+    picked.selected = 0u64
+    let small_w = ui.Scene.open<UiMsg>(2048, 588.0, 825.0)
+    small_w.prefer(.Instant)
+    let _ = small_w.step_outline_with(picked, mut sh, text, ux_layout_draw)
+    assert small_w.rect_of(main.child("detail-compact")) is .Some(_)
+    assert !(small_w.rect_of(main.child("detail")) is .Some(_))
+    let wide_w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    wide_w.prefer(.Instant)
+    let _ = wide_w.step_outline_with(picked, mut sh, text, ux_layout_draw)
+    assert wide_w.rect_of(main.child("detail")) is .Some(_)
+    assert !(wide_w.rect_of(main.child("detail-compact")) is .Some(_))
+}
+
+test "inventory shows Name, Size and Installed On columns only at 588 and 1200 pt" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(20u64)
+    for vw in [588.0f32, 1200.0f32] {
+        let w = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        w.prefer(.Instant)
+        let _ = w.step_outline_with(s, mut sh, text, ux_layout_draw)
+        let head = ui.key("root").child("main").child("col-head")
+        assert w.rect_of(head.child("h-name")) is .Some(_)
+        assert w.rect_of(head.child("h-size")) is .Some(_)
+        assert w.rect_of(head.child("h-date")) is .Some(_)
+        assert !(w.rect_of(head.child("h-pub")) is .Some(_))
+        assert !(w.rect_of(head.child("h-msi")) is .Some(_))
+        let .Some(icon_h) = w.rect_of(head.child("h-icon")) else { return }
+        let .Some(name_h) = w.rect_of(head.child("h-name")) else { return }
+        let .Some(size_h) = w.rect_of(head.child("h-size")) else { return }
+        let .Some(date_h) = w.rect_of(head.child("h-date")) else { return }
+        assert icon_h.x < name_h.x && name_h.x + name_h.w < size_h.x && size_h.x + size_h.w < date_h.x
+        assert date_h.x + date_h.w <= vw + 0.01
+        let row = ui.key("root").child("main").child("results-wrap").child("results-0").child("app-row").index(0u64)
+        assert w.rect_of(row.child("a-name-0")) is .Some(_)
+        assert w.rect_of(row.child("a-size-0")) is .Some(_)
+        assert w.rect_of(row.child("a-date-0")) is .Some(_)
+        assert !(w.rect_of(row.child("a-pub-0")) is .Some(_))
+        assert !(w.rect_of(row.child("a-msi-0")) is .Some(_))
+        let .Some(icon_r) = w.rect_of(row.child("a-icon-0")) else { return }
+        let .Some(name_r) = w.rect_of(row.child("a-name-0")) else { return }
+        let .Some(size_r) = w.rect_of(row.child("a-size-0")) else { return }
+        let .Some(date_r) = w.rect_of(row.child("a-date-0")) else { return }
+        assert icon_r.x < name_r.x
+        assert name_r.x == name_h.x && size_r.x == size_h.x && date_r.x == date_h.x
+        assert name_r.w == name_h.w && size_r.w == size_h.w && date_r.w == date_h.w
+        assert date_r.x + date_r.w <= vw + 0.01
+    }
+}
+
+test "typing characters filters as you type and Escape clears type-to-find" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(40u64)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxFindApp { s: s, menus: [] }
+    let _ = w.step(app, mut sh, text)
+    w.input(mut app, ui.Input.Focus { id: ui.key("root") })
+    w.step(app, mut sh, text)
+    assert app.s.query.len() == 0u64
+    assert app.s.order.len() == 40u64
+    ui.dispatch(mut w, mut app, UiMsg.TypeFind { text: "3" })
+    w.step(app, mut sh, text)
+    assert app.s.query == "3"
+    assert app.s.order.len() < 40u64 && app.s.order.len() > 0u64
+    ui.dispatch(mut w, mut app, UiMsg.TypeFind { text: "9" })
+    w.step(app, mut sh, text)
+    assert app.s.query == "39"
+    ui.dispatch(mut w, mut app, UiMsg.TypeFindBackspace)
+    w.step(app, mut sh, text)
+    assert app.s.query == "3"
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Escape, mods: ui.Mods {} })
+    w.step(app, mut sh, text)
+    assert app.s.query.len() == 0u64
+    assert app.s.order.len() == 40u64
+}
+
+test "scrollbar thumb shows on overflow, hides when fits, and drags the list" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    let wrap = ui.key("root").child("main").child("results-wrap")
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, ux_layout_draw)
+    let .Some(res_r) = w.rect_of(wrap.child("results-0")) else { assert false; return }
+    let .Some(track_r) = w.rect_of(wrap.child("sb-row").child("sb-track")) else { assert false; return }
+    let .Some(thumb_r) = w.rect_of(wrap.child("sb-row").child("sb-track").child("sb-thumb")) else { assert false; return }
+    assert thumb_r.x >= track_r.x && thumb_r.x + thumb_r.w <= track_r.x + track_r.w + 0.01
+    assert track_r.x + track_r.w >= res_r.x + res_r.w - 0.01 && track_r.x + track_r.w <= res_r.x + res_r.w + 0.01
+    assert thumb_r.y >= res_r.y - 0.01 && thumb_r.y <= res_r.y + 0.01
+    // Real pointer drag on the thumb scrolls through the same window math.
+    let app = UxVirtualApp { s: s.clone() }
+    let w2 = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(UxVirtualApp { s: app.s.clone() }, mut sh, text, ux_virtual_draw)
+    let .Some(t) = w2.rect_of(wrap.child("sb-row").child("sb-track").child("sb-thumb")) else { assert false; return }
+    let cx = t.x + t.w * 0.5
+    let cy = t.y + t.h * 0.5
+    w2.input_with(mut app, ui.Input.Down { x: cx, y: cy }, ux_virtual_draw, ux_virtual_on)
+    w2.input_with(mut app, ui.Input.Move { x: cx, y: cy + 135.0 }, ux_virtual_draw, ux_virtual_on)
+    let want = scrollbar_drag_target(0.0, 135.0, 675.0, t.h, MAX_MAIN_ROWS.to_f32() * MAIN_ROW_H, 675.0)
+    let off = ui.engine.points(app.s.rows.offset())
+    assert off > want - 1.0 && off < want + 1.0
+    let at = app.s.rows.shown()
+    let (first, end) = visible_row_window(want, 675.0, MAX_MAIN_ROWS, ROW_OVERSCAN)
+    assert at.first == first && at.end == end
+    w2.input_with(mut app, ui.Input.Up { x: cx, y: cy + 135.0 }, ux_virtual_draw, ux_virtual_on)
+    // Fits case: no bar nodes at all.
+    let small_s = ux_sample_state(10u64)
+    let w3 = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w3.prefer(.Instant)
+    let _ = w3.step_outline_with(small_s, mut sh, text, ux_layout_draw)
+    assert !(w3.rect_of(wrap.child("sb-row").child("sb-track")) is .Some(_))
+    assert !(w3.rect_of(wrap.child("sb-row").child("sb-track").child("sb-thumb")) is .Some(_))
+}
+
+test "scrollbar drag applies cumulative dy from the drag-start base across moves" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    let wrap = ui.key("root").child("main").child("results-wrap")
+    let app = UxVirtualApp { s: s.clone() }
+    let w2 = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(UxVirtualApp { s: app.s.clone() }, mut sh, text, ux_virtual_draw)
+    let .Some(t) = w2.rect_of(wrap.child("sb-row").child("sb-track").child("sb-thumb")) else { assert false; return }
+    let cx = t.x + t.w * 0.5
+    let cy = t.y + t.h * 0.5
+    w2.input_with(mut app, ui.Input.Down { x: cx, y: cy }, ux_virtual_draw, ux_virtual_on)
+    w2.input_with(mut app, ui.Input.Move { x: cx, y: cy + 45.0 }, ux_virtual_draw, ux_virtual_on)
+    w2.input_with(mut app, ui.Input.Move { x: cx, y: cy + 90.0 }, ux_virtual_draw, ux_virtual_on)
+    w2.input_with(mut app, ui.Input.Move { x: cx, y: cy + 135.0 }, ux_virtual_draw, ux_virtual_on)
+    let want = scrollbar_drag_target(0.0, 135.0, 675.0, t.h, MAX_MAIN_ROWS.to_f32() * MAIN_ROW_H, 675.0)
+    let off = ui.engine.points(app.s.rows.offset())
+    assert off > want - 1.0 && off < want + 1.0
+    w2.input_with(mut app, ui.Input.Up { x: cx, y: cy + 135.0 }, ux_virtual_draw, ux_virtual_on)
+    let off_end = ui.engine.points(app.s.rows.offset())
+    assert off_end > want - 1.0 && off_end < want + 1.0
+}
+
+test "scrollbar thumb stays inside the track at max scroll with the detail pane open" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(MAX_MAIN_ROWS)
+    s.selected = 7u64
+    scroll_rows(mut s, 99999.0)
+    let wrap = ui.key("root").child("main").child("results-wrap")
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, ux_layout_draw)
+    let .Some(track_r) = w.rect_of(wrap.child("sb-row").child("sb-track")) else { assert false; return }
+    let .Some(thumb_r) = w.rect_of(wrap.child("sb-row").child("sb-track").child("sb-thumb")) else { assert false; return }
+    assert thumb_r.y >= track_r.y - 0.01 && thumb_r.y + thumb_r.h <= track_r.y + track_r.h + 0.01
+    assert track_r.h > 600.0 && track_r.h < 675.0
+}
+
+test "footer search box clears its query and clicks never swallow typing" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(40u64)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxFindApp { s: s, menus: [] }
+    let _ = w.step(app, mut sh, text)
+    let status = ui.key("root").child("main").child("status")
+    let .Some(stats_r) = w.rect_of(status.child("stats")) else { assert false; return }
+    let .Some(box_r) = w.rect_of(status.child("search-box")) else { assert false; return }
+    let .Some(info_r) = w.rect_of(status.child("info")) else { assert false; return }
+    assert stats_r.x < box_r.x && box_r.x + box_r.w < info_r.x + info_r.w
+    assert !(w.rect_of(status.child("search-box").child("search-clear")) is .Some(_))
+    w.input(mut app, ui.Input.Focus { id: ui.key("root") })
+    w.step(app, mut sh, text)
+    // Clicking the box body keeps type-to-find alive: exactly one append.
+    w.input(mut app, ui.Input.Down { x: box_r.x + box_r.w * 0.5, y: box_r.y + box_r.h * 0.5 })
+    w.input(mut app, ui.Input.Up { x: box_r.x + box_r.w * 0.5, y: box_r.y + box_r.h * 0.5 })
+    w.input(mut app, ui.Input.Commit { text: "3", composed: false })
+    w.step(app, mut sh, text)
+    assert app.s.query == "3"
+    assert app.s.order.len() < 40u64 && app.s.order.len() > 0u64
+    assert main_stats_text(app.s).contains("matches")
+    // The clear button appears while filtering and restores the full list.
+    let .Some(clear_r) = w.rect_of(status.child("search-box").child("search-clear")) else { assert false; return }
+    w.input(mut app, ui.Input.Down { x: clear_r.x + clear_r.w * 0.5, y: clear_r.y + clear_r.h * 0.5 })
+    w.input(mut app, ui.Input.Up { x: clear_r.x + clear_r.w * 0.5, y: clear_r.y + clear_r.h * 0.5 })
+    w.step(app, mut sh, text)
+    assert app.s.query.len() == 0u64
+    assert app.s.order.len() == 40u64
+    assert !(w.rect_of(status.child("search-box").child("search-clear")) is .Some(_))
+}
+
+test "menu bar items open the themed menus 1 to 4" {
+    assert query_append_text("a", "b") == "ab"
+    assert query_drop_last("39") == "3"
+    assert query_drop_last("3") == ""
+    assert query_drop_last("") == ""
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(20u64)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxFindApp { s: s, menus: [] }
+    let _ = w.step(app, mut sh, text)
+    let bar = ui.key("root").child("main").child("menubar")
+    for (key, want) in [("mb-file", 1u8), ("mb-action", 2u8), ("mb-view", 3u8), ("mb-help", 4u8)] {
+        let app2 = UxFindApp { s: app.s.clone(), menus: [] }
+        let .Some(btn) = w.rect_of(bar.child(key)) else { assert false; return }
+        w.input(mut app2, ui.Input.Move { x: btn.x + btn.w * 0.5, y: btn.y + btn.h * 0.5 })
+        assert app2.menus == [want]
+        app2.menus = []
+        w.input(mut app2, ui.Input.Down { x: btn.x + btn.w * 0.5, y: btn.y + btn.h * 0.5 })
+        w.input(mut app2, ui.Input.Up { x: btn.x + btn.w * 0.5, y: btn.y + btn.h * 0.5 })
+        assert app2.menus == [want]
+    }
+}
+
+struct UxShiftDelApp {
+    s: AppState,
+    forces: Vec<u64>,
+}
+
+impl ui.App<UiMsg> for UxShiftDelApp {
+    fn draw(a: UxShiftDelApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxShiftDelApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.Uninstall { row, force } => { if force { a.forces.push(row) } }
+            UiMsg.Select { row, .. } => { a.s.selected = row }
+            _ => {}
+        }
+    }
+}
+
+test "Shift+Del force-removes the selected row and is inert without a selection" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(20u64)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxShiftDelApp { s: s, forces: [] }
+    let _ = w.step(app, mut sh, text)
+    w.input(mut app, ui.Input.Key { key: ui.KeyIn.Delete, mods: ui.Mods { shift: true } })
+    assert app.forces.len() == 0u64
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 7u64, ctrl: false, shift: false })
+    let app2 = UxShiftDelApp { s: app.s.clone(), forces: [] }
+    let _ = w.step(app2, mut sh, text)
+    w.input(mut app2, ui.Input.Key { key: ui.KeyIn.Delete, mods: ui.Mods { shift: true } })
+    assert app2.forces == [7u64]
+    assert w.wants_frame_now()
+}
+
+struct UxSelectApp {
+    s: AppState,
+}
+
+impl ui.App<UiMsg> for UxSelectApp {
+    fn draw(a: UxSelectApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxSelectApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.Select { row, ctrl, shift } => { apply_select(mut a.s, row, ctrl, shift) }
+            _ => {}
+        }
+    }
+}
+
+test "selection range and toggle helpers" {
+    assert selection_range([10u64, 20u64, 30u64, 40u64], 20u64, 40u64) == [20u64, 30u64, 40u64]
+    assert selection_range([10u64, 20u64, 30u64, 40u64], 40u64, 20u64) == [20u64, 30u64, 40u64]
+    assert selection_range([10u64, 20u64], std.u64.MAX, 20u64).len() == 0u64
+    assert selection_range([10u64, 20u64], 20u64, 99u64).len() == 0u64
+    assert batch_toggle([1u64, 2u64], 2u64) == [1u64]
+    assert batch_toggle([1u64], 2u64) == [1u64, 2u64]
+    assert batch_union_range([2u64], [1u64, 2u64, 3u64]) == [2u64, 1u64, 3u64]
+}
+
+test "ctrl click toggles, shift click ranges, multi force routes to batch" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(20u64)
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let app = UxSelectApp { s: s }
+    let _ = w.step(app, mut sh, text)
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 2u64, ctrl: false, shift: false })
+    assert app.s.selected == 2u64 && app.s.anchor == 2u64 && app.s.batch_selected.len() == 0u64
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 5u64, ctrl: true, shift: false })
+    assert app.s.selected == 5u64 && app.s.anchor == 2u64 && app.s.batch_selected == [5u64]
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 5u64, ctrl: true, shift: false })
+    assert app.s.batch_selected.len() == 0u64
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 7u64, ctrl: false, shift: true })
+    assert app.s.batch_selected == [2u64, 3u64, 4u64, 5u64, 6u64, 7u64]
+    // Out-of-range clicks (row == len is the boundary) must not poison
+    // selected/anchor/batch_selected or clear the status.
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 20u64, ctrl: true, shift: false })
+    assert app.s.selected == 7u64 && app.s.anchor == 2u64 && app.s.batch_selected == [2u64, 3u64, 4u64, 5u64, 6u64, 7u64]
+    ui.dispatch(mut w, mut app, UiMsg.Select { row: 99u64, ctrl: false, shift: true })
+    assert app.s.selected == 7u64 && app.s.anchor == 2u64 && app.s.batch_selected == [2u64, 3u64, 4u64, 5u64, 6u64, 7u64]
+    // Force with a multi-selection routes to batch; standard and single
+    // force stay on the single-app depth dialog.
+    assert multi_force_batch(app.s, true)
+    assert !multi_force_batch(app.s, false)
+    let single = ux_sample_state(20u64)
+    assert !multi_force_batch(single, true)
+}
+
+test "batch force confirm arms naming the count, then runs; standard never arms" {
+    let c = ux_sample_state(20u64)
+    c.batch_selected = [1u64, 2u64, 3u64]
+    // First activation arms only: no run, status names the count.
+    assert !batch_force_arm(mut c, true)
+    assert c.batch_confirm && c.batch_confirm_n == 3u64
+    assert c.status.contains("3 program")
+    // A changed count re-arms instead of proceeding on the stale arm.
+    c.batch_selected = [1u64, 2u64]
+    assert !batch_force_arm(mut c, true)
+    assert c.batch_confirm && c.batch_confirm_n == 2u64
+    // Second activation with the same count proceeds and disarms.
+    assert batch_force_arm(mut c, true)
+    assert !c.batch_confirm
+    // Standard batch never arms.
+    c.batch_selected = [1u64, 2u64]
+    assert batch_force_arm(mut c, false)
+    assert !c.batch_confirm
+    // A selection change disarms a pending force confirmation.
+    c.batch_selected = [1u64, 2u64]
+    assert !batch_force_arm(mut c, true)
+    apply_select(mut c, 5u64, true, false)
+    assert !c.batch_confirm && c.batch_confirm_n == 0u64
+    // Trace-stage verdict: removed only on a fully clean stage.
+    assert batch_trace_verdict_ok(0u64, 1, false, 5)
+    assert !batch_trace_verdict_ok(1u64, 1, false, 5)
+    assert !batch_trace_verdict_ok(0u64, 0, false, 5)
+    assert !batch_trace_verdict_ok(0u64, 1, true, 5)
+    assert !batch_trace_verdict_ok(0u64, 1, false, -1)
+    // Store rows in a force batch enter the trace stage; standard
+    // batch Store rows and failed removals never do.
+    assert batch_store_force_stage(true, true)
+    assert !batch_store_force_stage(true, false)
+    assert !batch_store_force_stage(false, true)
+    assert !batch_store_force_stage(false, false)
+}
+
+test "rebuild_order keeps batch picks across query changes and drops only stale indices" {
+    let s = ux_sample_state(20u64)
+    s.batch_selected = [3u64, 19u64]
+    s.batch_confirm = true
+    s.batch_confirm_n = 2u64
+    s.query = "Sample App 3"
+    rebuild_order(mut s)
+    // Preconditions: the filter really hides row 19 and keeps row 3.
+    assert s.order.contains(3u64) && !s.order.contains(19u64)
+    // Typing to find rows must not silently destroy the other pick.
+    assert s.batch_selected == [3u64, 19u64]
+    assert !s.batch_confirm && s.batch_confirm_n == 0u64
+    s.query = ""
+    rebuild_order(mut s)
+    assert s.batch_selected == [3u64, 19u64]
+    // Out-of-range picks (inventory shrank) are still pruned.
+    s.batch_selected = [3u64, 99u64]
+    rebuild_order(mut s)
+    assert s.batch_selected == [3u64]
+}
+
+test "inventory columns keep the 10 px right padding at 588 and 1200 pt" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = ux_sample_state(20u64)
+    for vw in [588.0f32, 1200.0f32] {
+        let w = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        w.prefer(.Instant)
+        let _ = w.step_outline_with(s, mut sh, text, ux_layout_draw)
+        let head = ui.key("root").child("main").child("col-head")
+        let row = ui.key("root").child("main").child("results-wrap").child("results-0").child("app-row").index(0u64)
+        let .Some(hr) = w.rect_of(head) else { assert false; return }
+        let .Some(hd) = w.rect_of(head.child("h-date")) else { assert false; return }
+        let .Some(r0) = w.rect_of(row) else { assert false; return }
+        let .Some(rd) = w.rect_of(row.child("a-date-0")) else { assert false; return }
+        assert hd.x + hd.w == hr.x + hr.w - 10.0
+        assert rd.x + rd.w == r0.x + r0.w - 10.0
+    }
+}
+
+test "main empty text is loading while either inventory loads" {
+    let s = ux_sample_state(2u64)
+    s.loading = true
+    s.store_loading = false
+    assert main_empty_text(s.clone()) == "Loading installed programs..."
+    s.loading = false
+    s.store_loading = true
+    assert main_empty_text(s.clone()) == "Loading installed programs..."
+    s.store_loading = false
+    assert main_empty_text(s) == "No matching programs. Clear filters or change your search."
+}
+
+test "legacy publisher sort column falls back to name order" {
+    let s = ux_sample_state(2u64)
+    s.apps[0].name = "Alpha"
+    s.apps[0].publisher = "Zeta"
+    s.apps[1].name = "Zulu"
+    s.apps[1].publisher = "Alpha"
+    s.sort_col = 1u8
+    s.sort_desc = true
+    s.order = app_sort_indices(s, "")
+    assert s.order == [1u64, 0u64]
+}
+
+test "desktop hides system components until explicitly shown" {
+    let s = ux_sample_state(3u64)
+    s.apps[2].source = "MSI\\{product}"
+    s.apps[1].system_component = true
+    rebuild_order(mut s)
+    assert s.order == [0u64]
+    s.show_components = true
+    rebuild_order(mut s)
+    assert s.order.len() == 3u64
+}

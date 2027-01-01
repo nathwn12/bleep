@@ -1,0 +1,56 @@
+[
+  {
+    "id": "builtin.vscode-cache",
+    "display": "Visual Studio Code — regenerable caches",
+    "match_name": "Visual Studio Code",
+    "risk": "safe",
+    "paths": [
+      "%APPDATA%\\Code\\Cache",
+      "%APPDATA%\\Code\\CachedData",
+      "%APPDATA%\\Code\\GPUCache",
+      "%APPDATA%\\Code\\Code Cache"
+    ],
+    "registry_keys": []
+  },
+  {
+    "id": "builtin.vscode-crash-reports",
+    "display": "Visual Studio Code — crash reports",
+    "match_name": "Visual Studio Code",
+    "risk": "safe",
+    "paths": [
+      "%APPDATA%\\Code\\Crash Reports"
+    ],
+    "registry_keys": []
+  },
+  {
+    "id": "builtin.nodejs-npm-cache",
+    "display": "Node.js — npm package cache",
+    "match_name": "Node.js",
+    "risk": "safe",
+    "paths": [
+      "%LOCALAPPDATA%\\npm-cache"
+    ],
+    "registry_keys": []
+  },
+  {
+    "id": "builtin.python-pip-cache",
+    "display": "Python — pip download cache",
+    "match_name": "Python",
+    "risk": "safe",
+    "paths": [
+      "%LOCALAPPDATA%\\pip\\Cache"
+    ],
+    "registry_keys": []
+  },
+  {
+    "id": "builtin.yarn-cache",
+    "display": "Yarn — package cache",
+    "match_name": "Yarn",
+    "risk": "safe",
+    "paths": [
+      "%LOCALAPPDATA%\\Yarn\\Cache",
+      "%APPDATA%\\Yarn\\Cache"
+    ],
+    "registry_keys": []
+  }
+]

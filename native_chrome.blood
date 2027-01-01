@@ -1,0 +1,309 @@
+namespace bleed
+
+// Full-window native Windows 10/11 chrome for bleed.
+// Replaces the generic Win32 caption with the application's own designed top bar:
+//   - removes WS_CAPTION (keeps WS_THICKFRAME / WS_SYSMENU / min / max boxes)
+//   - dark immersive DWM, rounded Win11 corners, Mica / system backdrop
+//   - bleed.ico applied via WM_SETICON for taskbar and Alt+Tab
+//   - caption drag / double-click / minimize / maximize / close driven via Win32 messages
+// All calls are Windows-only and degrade to no-ops elsewhere.
+
+pub const UI_WINDOW_CLASS: str = "BloodUiWindowClass"
+
+pub const IMAGE_ICON: u32 = 1
+pub const LR_LOADFROMFILE: u32 = 0x10
+pub const WM_SETICON: u32 = 0x0080
+pub const ICON_SMALL: u64 = 0
+pub const ICON_BIG: u64 = 1
+
+pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20
+pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33
+pub const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38
+pub const DWMWA_MICA_EFFECT: u32 = 1029
+pub const DWMWCP_ROUND: u32 = 2
+pub const DWMSBT_MAINWINDOW: u32 = 2
+
+pub const WM_SYSCOMMAND: u32 = 0x0112
+pub const SC_MINIMIZE: u64 = 0xF020
+pub const SC_MAXIMIZE: u64 = 0xF030
+pub const SC_RESTORE: u64 = 0xF120
+pub const SC_CLOSE: u64 = 0xF060
+pub const WM_NCLBUTTONDOWN: u32 = 0x00A1
+pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3
+pub const HTCAPTION: u64 = 2
+
+pub const GWL_STYLE: i32 = -16
+pub const WS_THICKFRAME: u64 = 0x00040000
+pub const WS_SYSMENU: u64 = 0x00080000
+pub const WS_MINIMIZEBOX: u64 = 0x00020000
+pub const WS_MAXIMIZEBOX: u64 = 0x00010000
+pub const WS_CAPTION: u64 = 0x00C00000
+pub const SWP_NOSIZE: u32 = 0x0001
+pub const SWP_NOMOVE: u32 = 0x0002
+pub const SWP_NOZORDER: u32 = 0x0004
+pub const SWP_NOACTIVATE: u32 = 0x0010
+pub const SWP_FRAMECHANGED: u32 = 0x0020
+
+// Windows 11 Fluent caption button metrics (logical px at 96 DPI).
+pub const CAPTION_BTN_W: f32 = 46.0
+pub const CAPTION_BTN_H: f32 = 32.0
+pub const CAPTION_GLYPH: f32 = 16.0
+
+@target(os: "windows")
+pub shareable extern service WinNativeSys {
+    fn load_image_w(inst: u64, @ptr path: [u16], kind: u32, cx: i32, cy: i32, flags: u32) -> u64 = "LoadImageW"
+    fn destroy_icon(icon: u64) -> i32 = "DestroyIcon"
+    fn send_message_w(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i64 = "SendMessageW"
+    fn post_message_w(hwnd: u64, msg: u32, wp: u64, lp: i64) -> i32 = "PostMessageW"
+    fn dwm_set_window_attribute(hwnd: u64, attr: u32, @ptr val: [u32], size: u32) -> i32 = "DwmSetWindowAttribute"
+    fn get_window_long_ptr_w(hwnd: u64, index: i32) -> u64 = "GetWindowLongPtrW"
+    fn set_window_long_ptr_w(hwnd: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrW"
+    fn set_window_pos(hwnd: u64, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn own_window(@ptr title: [u16]) -> u64 = "bleed_window"
+    fn info(hwnd: u64, @ptr title: [u16], @ptr text: [u16]) -> i32 = "bleed_panel"
+    fn cache(hwnd: u64, @ptr name: [u16], @ptr path: [u16], @ptr source: [u16], @ptr code: [u16], apply: i32) -> i32 = "bleed_cache"
+    fn menu(hwnd: u64, index: i32, state: i32) -> i32 = "bleed_menu"
+    fn caption(hwnd: u64, height: i32, buttons: i32, menus: i32) -> i32 = "bleed_caption"
+    fn pref(@ptr key: [u16], value: i32, fallback: i32) -> i32 = "bleed_pref"
+    fn preference(value: i32) -> i32 = "bleed_preference"
+    fn registry(hwnd: u64, @ptr source: [u16]) -> i32 = "bleed_registry"
+    fn folder(hwnd: u64, @ptr path: [u16]) -> i32 = "bleed_folder"
+    fn msi_result() -> i32 = "bleed_msi_result"
+    fn wait_msi(ms: u32) -> i32 = "bleed_wait_msi"
+    fn msi(hwnd: u64, @ptr code: [u16], @ptr name: [u16], launch: i32) -> i32 = "bleed_msi"
+    fn asset(font: i32, @ptr mut path: [u16], capacity: u32) -> i32 = "bleed_asset"
+    fn save_path(hwnd: u64, @ptr mut path: [u16], capacity: u32) -> i32 = "bleed_save_path"
+    fn restart_record(@ptr src: [u16], @ptr code: [u16]) -> i32 = "bleed_restart_record"
+    fn restart_status() -> i32 = "bleed_restart_status"
+    fn vendor_state(reset: i32) -> i32 = "bleed_vendor_state"
+    fn wait_vendor(ms: u32) -> i32 = "bleed_wait_vendor"
+    fn sleep_ms(ms: u32) = "bleed_sleep"
+    fn uninstall(hwnd: u64, @ptr src: [u16], @ptr name: [u16], @ptr cmd: [u16], launch: i32) -> i32 = "bleed_uninstall"
+    fn uninstall_silent(hwnd: u64, @ptr src: [u16], @ptr name: [u16], @ptr cmd: [u16], launch: i32) -> i32 = "bleed_uninstall_silent"
+    fn uninstall_quiet(hwnd: u64, @ptr src: [u16], @ptr name: [u16], @ptr cmd: [u16], launch: i32) -> i32 = "bleed_uninstall_quiet"
+    fn portable_remove(@ptr path: [u16], apply: i32) -> i32 = "bleed_portable_remove"
+    fn winget_uninstall(@ptr id: [u16], apply: i32) -> i32 = "bleed_winget_uninstall"
+    fn undo_tag(@ptr tag: [u16], apply: i32) -> i32 = "bleed_undo_tag"
+    fn uninstall_start(hwnd: u64, @ptr src: [u16], @ptr name: [u16], @ptr cmd: [u16], launch: i32, @ptr restore_desc: [u16]) -> i32 = "bleed_uninstall_start"
+    fn uninstall_status() -> i32 = "bleed_uninstall_status"
+    fn uninstall_cancel() -> i32 = "bleed_uninstall_cancel"
+    fn delete_file(@ptr path: [u16]) -> i32 = "DeleteFileW"
+    fn process_id() -> u32 = "GetCurrentProcessId"
+    fn access_mode() -> i32 = "bleed_access"
+    fn undo(@ptr src: [u16], @ptr name: [u16], @ptr loc: [u16]) -> i32 = "bleed_undo"
+    fn force_remove(hwnd: u64, @ptr src: [u16], @ptr name: [u16], @ptr loc: [u16], apply: i32) -> i32 = "bleed_force"
+    fn force_start(hwnd: u64, @ptr src: [u16], @ptr name: [u16], @ptr loc: [u16], apply: i32) -> i32 = "bleed_force_start"
+    fn force_status() -> i32 = "bleed_force_status"
+    fn dscan_start(@ptr req: [u16], @ptr out: [u16]) -> i32 = "bleed_dscan_start"
+    fn dscan_status() -> i32 = "bleed_dscan_status"
+    fn dscan_cancel() -> i32 = "bleed_dscan_cancel"
+    fn move_file_ex_w(@ptr existing: [u16], @ptr new_file: [u16], flags: u32) -> i32 = "MoveFileExW"
+    fn resolve_folder(@ptr src: [u16], @ptr name: [u16], @ptr loc: [u16], @ptr mut out: [u16], cap: u32) -> i32 = "bleed_resolve_folder"
+    fn schedule_delete(@ptr loc: [u16], apply: i32) -> i32 = "bleed_schedule_delete"
+    fn desktop_dir(which: i32, @ptr mut out: [u16], cap: u32) -> i32 = "bleed_desktop_dir"
+    fn purge(@ptr tag: [u16], apply: i32) -> i32 = "bleed_purge"
+    fn purge_start(@ptr tag: [u16], apply: i32) -> i32 = "bleed_purge_start"
+    fn purge_status() -> i32 = "bleed_purge_status"
+    fn purge_tag(@ptr tag: [u16], apply: i32) -> i32 = "bleed_purge"
+    fn removed(@ptr src: [u16], @ptr code: [u16]) -> i32 = "bleed_removed"
+    fn owned_scan(@ptr name: [u16], @ptr loc: [u16], apply: i32) -> i32 = "bleed_owned_scan"
+    fn owned_cleanup(@ptr name: [u16], @ptr loc: [u16]) -> i32 = "bleed_owned_cleanup"
+    fn blockers(@ptr loc: [u16], apply: i32) -> i32 = "bleed_blockers"
+    fn blockers_report(@ptr loc: [u16], @ptr mut out: [u16], cap: u32) -> i32 = "bleed_blockers_report"
+    fn trace_report(@ptr name: [u16], @ptr publisher: [u16], @ptr loc: [u16], @ptr src: [u16], @ptr mut out: [u16], cap: u32) -> i32 = "bleed_trace_report"
+    fn clean_trace(@ptr report: [u16], @ptr tag: [u16], apply: i32) -> i32 = "bleed_clean_trace"
+    fn clean_findings(@ptr report: [u16], @ptr tag: [u16], apply: i32) -> i32 = "bleed_clean_findings"
+    fn new_guid_tag(@ptr mut out: [u16], cap: u32) -> i32 = "bleed_new_guid_tag"
+    fn delete_recovery_tag(@ptr tag: [u16]) -> i32 = "bleed_delete_recovery_tag"
+    fn restore_point(@ptr desc: [u16]) -> i32 = "bleed_restore_point"
+    fn store_export(@ptr path: [u16]) -> i32 = "bleed_store_export"
+    fn store_list(hwnd: u64, cap: u64, flags: u64) -> i32 = "bleed_store_list"
+    fn store_remove(@ptr package: [u16], apply: i32) -> i32 = "bleed_store_remove"
+    fn store_remove_start(@ptr package: [u16]) -> i32 = "bleed_store_remove_start"
+    fn store_remove_status() -> i32 = "bleed_store_remove_status"
+    fn show_window(hwnd: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn store_start() -> i32 = "bleed_store_start"
+    fn store_status() -> i32 = "bleed_store_status"
+    fn store_path(@ptr mut out: [u16], cap: u32) -> i32 = "bleed_store_path"
+    fn dir_size(@ptr path: [u16], budget_ms: u32, entry_cap: u32, @ptr mut out: [u64]) -> i32 = "bleed_dir_size"
+    fn pending_reboot() -> i32 = "bleed_pending_reboot"
+    fn services_for(@ptr loc: [u16], apply: i32) -> i32 = "bleed_services_for"
+    fn tasks_for(@ptr loc: [u16], apply: i32) -> i32 = "bleed_tasks_for"
+    fn get_active_window() -> u64 = "GetActiveWindow"
+    fn get_cursor_pos(@ptr mut pt: [i32]) -> i32 = "GetCursorPos"
+    fn is_window(hwnd: u64) -> i32 = "IsWindow"
+    fn is_zoomed(hwnd: u64) -> i32 = "IsZoomed"
+}
+
+/// Find a pkg/ui top-level window by its native class and exact title.
+/// Does not steal focus or depend on the foreground window.
+pub fn find_ui_window(title: str) -> u64 needs { WinNativeSys } {
+    if !std.os.windows() { return 0 }
+    let t = wide(title)
+    WinNativeSys.own_window(t)
+}
+
+/// Active window of the calling thread only (no foreground stealing).
+pub fn active_window() -> u64 needs { WinNativeSys } {
+    if !std.os.windows() { return 0 }
+    let h = WinNativeSys.get_active_window()
+    if h != 0 && WinNativeSys.is_window(h) != 0 { h } else { 0 }
+}
+
+/// Exact class+title match first; falls back to this thread's active window.
+pub fn resolve_window(title: str) -> u64 needs { WinNativeSys } {
+    let h = find_ui_window(title)
+    if h != 0 { return h }
+    active_window()
+}
+
+/// Set the window icon from an .ico file for taskbar and Alt+Tab.
+/// Destroys replaced icons only; the icons installed on the window stay owned by Win32.
+pub fn apply_window_icon(hwnd: u64, icon_path: str) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 || icon_path.len() == 0u64 { return false }
+    let path = wide(icon_path)
+    let big = WinNativeSys.load_image_w(0, path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+    let small = WinNativeSys.load_image_w(0, path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+    if big == 0 && small == 0 { return false }
+    if big != 0 {
+        let prev = WinNativeSys.send_message_w(hwnd, WM_SETICON, ICON_BIG, big.to_i64())
+        if prev != 0 && prev != big.to_i64() { let _ = WinNativeSys.destroy_icon(prev.to_u64()) }
+    }
+    if small != 0 {
+        let prev = WinNativeSys.send_message_w(hwnd, WM_SETICON, ICON_SMALL, small.to_i64())
+        if prev != 0 && prev != small.to_i64() { let _ = WinNativeSys.destroy_icon(prev.to_u64()) }
+    }
+    true
+}
+
+/// Dark DWM caption/border, rounded Win11 corners, and Mica/system backdrop.
+/// Optional attributes simply return HRESULT errors on Windows 10; never trap.
+pub fn apply_dwm_chrome(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    let dark: Vec<u32> = [1u32]
+    let corner: Vec<u32> = [DWMWCP_ROUND]
+    let backdrop: Vec<u32> = [DWMSBT_MAINWINDOW]
+    let d = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark, 4u32)
+    let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, corner, 4u32)
+    let m = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, backdrop, 4u32)
+    if m != 0 {
+        let legacy_mica: Vec<u32> = [1u32]
+        let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_MICA_EFFECT, legacy_mica, 4u32)
+    }
+    d == 0
+}
+
+/// Safe alternative: keep native dark DWM caption + custom icon, no frame changes.
+pub fn apply_native_chrome(hwnd: u64, icon_path: str) -> bool needs { WinNativeSys } {
+    if !std.os.windows() { return false }
+    let h = if hwnd == 0 { active_window() } else { hwnd }
+    if h == 0 || WinNativeSys.is_window(h) == 0 { return false }
+    let dwm = apply_dwm_chrome(h)
+    let icon = apply_window_icon(h, icon_path)
+    dwm && icon
+}
+
+/// Strip the default Win32 caption so pkg/ui's own top row becomes the title bar.
+/// WS_THICKFRAME keeps OS resize borders, Aero Snap, rounded corners and shadow.
+pub fn remove_default_caption(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    let style = WinNativeSys.get_window_long_ptr_w(hwnd, GWL_STYLE)
+    if style == 0 { return false }
+    let frameless = (style & ~WS_CAPTION) | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+    let _ = WinNativeSys.set_window_long_ptr_w(hwnd, GWL_STYLE, frameless)
+    let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+    let _ = WinNativeSys.set_window_pos(hwnd, 0, 0, 0, 0, 0, flags)
+    true
+}
+
+/// Full custom title bar capability: remove default caption, apply dark Fluent DWM, set icon.
+/// Call from the UI thread right after the window is created (or on first on_change).
+pub fn apply_full_window_chrome(hwnd: u64, icon_path: str, menus: bool) -> bool needs { WinNativeSys } {
+    if !std.os.windows() { return false }
+    let h = if hwnd == 0 { active_window() } else { hwnd }
+    if h == 0 || WinNativeSys.is_window(h) == 0 { return false }
+    if WinNativeSys.caption(h, 36, 138, if menus { 1 } else { 0 }) == 0 { return false }
+    let caption = remove_default_caption(h)
+    // DWM backdrop and the window icon are best-effort: only a failed caption
+    // install should keep ChromeInit retrying the whole chrome every 30 ms.
+    let _ = apply_dwm_chrome(h)
+    let _ = apply_window_icon(h, icon_path)
+    caption
+}
+
+fn cursor_lparam() -> i64 needs { WinNativeSys } {
+    let pt: Vec<i32> = [0i32, 0i32]
+    let _ = WinNativeSys.get_cursor_pos(mut pt)
+    let x = pt[0].to_i64() & 0xFFFF
+    let y = pt[1].to_i64() & 0xFFFF
+    (y << 16) | x
+}
+
+/// Start the native caption drag/move loop from a pointer-down on the custom top bar.
+/// Blocks until mouse release; call directly on the UI thread.
+pub fn drag_window(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    let lp = cursor_lparam()
+    WinNativeSys.send_message_w(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp) != 0
+}
+
+/// Native double-click to maximize/restore on the custom top bar.
+pub fn double_click_caption(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    let lp = cursor_lparam()
+    WinNativeSys.send_message_w(hwnd, WM_NCLBUTTONDBLCLK, HTCAPTION, lp) != 0
+}
+
+pub fn minimize(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    WinNativeSys.post_message_w(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0) != 0
+}
+
+pub fn maximize(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    WinNativeSys.post_message_w(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0) != 0
+}
+
+pub fn restore(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    WinNativeSys.post_message_w(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0) != 0
+}
+
+pub fn toggle_maximize(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    let cmd = if WinNativeSys.is_zoomed(hwnd) != 0 { SC_RESTORE } else { SC_MAXIMIZE }
+    WinNativeSys.post_message_w(hwnd, WM_SYSCOMMAND, cmd, 0) != 0
+}
+
+pub fn close_window(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    WinNativeSys.post_message_w(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0) != 0
+}
+
+pub const SW_HIDE: i32 = 0
+
+/// Hide a window immediately. Used before quit/depth teardown so the
+/// host's GPU destroy + DestroyWindow sequence never paints a lingering
+/// grey frame (upstream destroy_shell has no SW_HIDE step).
+pub fn hide_window(hwnd: u64) -> bool needs { WinNativeSys } {
+    if !std.os.windows() || hwnd == 0 { return false }
+    WinNativeSys.show_window(hwnd, SW_HIDE) != 0
+}
+
+/// Hit-test for the 3 Win11 caption buttons on a top bar of width `w`.
+/// Returns 0 = none, 1 = minimize, 2 = maximize/restore, 3 = close.
+priv fn caption_button_at(x: f32, w: f32) -> u8 {
+    if w < CAPTION_BTN_W * 3.0 { return 0u8 }
+    if x >= w - CAPTION_BTN_W { return 3u8 }
+    if x >= w - CAPTION_BTN_W * 2.0 { return 2u8 }
+    if x >= w - CAPTION_BTN_W * 3.0 { return 1u8 }
+    0u8
+}
+
+test "caption button geometry" {
+    assert caption_button_at(0.0, 1120.0) == 0u8
+    assert caption_button_at(1120.0 - 46.0, 1120.0) == 3u8
+    assert caption_button_at(1120.0 - 92.0, 1120.0) == 2u8
+    assert caption_button_at(1120.0 - 138.0, 1120.0) == 1u8
+    assert caption_button_at(1120.0 - 139.0, 1120.0) == 0u8
+}

@@ -1,0 +1,570 @@
+namespace bleed
+
+fn sample_app(n: str, p: str) -> AppEntry {
+    AppEntry {
+        name: n.clone(),
+        publisher: p.clone(),
+        version: "1.0",
+        install_location: "",
+        display_icon: "",
+        uninstall_string: "",
+        quiet_uninstall: "",
+        msi: false,
+        source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\test",
+        size_bytes: 0,
+        install_date: "",
+    }
+}
+
+fn sample_rule(id: str, match_name: str, p: str) -> Rule {
+    Rule {
+        id: id.clone(),
+        display: id.clone(),
+        match_name: match_name.clone(),
+        risk: Risk.Safe,
+        paths: [p.clone()],
+        registry_keys: [],
+    }
+}
+
+fn sample_finding(name: str, kind: FindingKind, path: str) -> Finding {
+    Finding { name: name.clone(), kind, path: path.clone(), evidence: "test", risk: Risk.Moderate }
+}
+
+test "tier gating" {
+    assert tier_rank(ScanMode.UltraFast) == 0
+    assert tier_rank(ScanMode.Fast) == 1
+    assert tier_rank(ScanMode.Default) == 2
+    assert tier_rank(ScanMode.Deep) == 3
+    assert !tier_at_least(ScanMode.UltraFast, ScanMode.Fast)
+    assert tier_at_least(ScanMode.Fast, ScanMode.UltraFast)
+    assert tier_at_least(ScanMode.Fast, ScanMode.Fast)
+    assert !tier_at_least(ScanMode.Fast, ScanMode.Default)
+    assert tier_at_least(ScanMode.Default, ScanMode.Fast)
+    assert tier_at_least(ScanMode.Deep, ScanMode.Deep)
+    assert !tier_at_least(ScanMode.Default, ScanMode.Deep)
+}
+
+test "dedup and protected-path enforcement" {
+    provide { std.sys.SystemEnv } {
+    let items: Vec<Finding> = [
+        sample_finding("A", FindingKind.File, "C:\\Users\\sample\\AppData\\Local\\Foo\\a.exe"),
+        sample_finding("A again", FindingKind.File, "c:/users/sample/appdata/local/foo/a.exe"),
+        sample_finding("B", FindingKind.File, "C:\\Windows\\System32\\evil.exe"),
+        sample_finding("C", FindingKind.Registry, "C:\\Users\\sample\\AppData\\Local\\Foo\\a.exe"),
+        sample_finding("D", FindingKind.InstallDir, "C:\\Program Files\\Common Files\\Bar"),
+        sample_finding("E", FindingKind.App, "HKLM\\SOFTWARE\\Uninstall\\Foo"),
+    ]
+    let out = dedup_findings(items)
+    assert out.len() == 3
+    assert out[0].name == "A"
+    assert out[1].kind is FindingKind.Registry
+    assert out[2].kind is FindingKind.App
+    }
+}
+
+test "path and token matching" {
+    assert norm_path(" C:/Users/Sample/AppData/Local/Foo/// ") == "C:\\Users\\Sample\\AppData\\Local\\Foo"
+    assert finding_key(FindingKind.File, "C:/Foo/Bar") == finding_key(FindingKind.File, "c:\\foo\\bar")
+    assert finding_key(FindingKind.File, "C:\\Foo") != finding_key(FindingKind.Registry, "C:\\Foo")
+    let app = sample_app("Google Chrome", "Google LLC")
+    let toks = app_tokens(app)
+    assert toks.contains("chrome")
+    assert toks.contains("google")
+    assert !toks.contains("llc")
+    assert matches_tokens("chrome_cache", toks)
+    assert !matches_tokens("notepad_plus_plus", toks)
+    let cands = candidate_exe_names(app)
+    assert cands.contains("chrome.exe")
+    assert cands.contains("googlechrome.exe")
+    // Generic 4-char tokens must not claim foreign services/tasks by substring.
+    let ctoks = app_tokens(sample_app("Core Keeper", "Acme"))
+    assert !ctoks.contains("core")
+    assert ctoks.contains("keeper")
+    assert !matches_tokens("MDCoreSvc", ctoks)
+    assert !matches_tokens("CoreMessagingRegistrar", ctoks)
+    assert !matches_tokens("IsoSessionCore", ctoks)
+    assert matches_tokens("KeeperService", ctoks)
+}
+
+test "shared roots and generic leaves are never folder candidates" {
+    // Generic/shared leaves yield no exact-name folder surface.
+    assert exact_name_leaf("Programs") == ""
+    assert exact_name_leaf("Cache") == ""
+    assert exact_name_leaf("Desktop") == ""
+    assert exact_name_leaf("Google Chrome") == "Google Chrome"
+    // InstallLocation parents ending in a generic leaf are shared roots.
+    assert install_leaf_generic("C:\\Program Files\\Programs")
+    assert install_leaf_generic("C:\\Users\\me\\AppData\\Local\\Programs")
+    assert install_leaf_generic("C:\\")
+    assert !install_leaf_generic("C:\\Program Files\\Vendor\\App")
+    assert !install_leaf_generic("C:\\Users\\me\\AppData\\Local\\Programs\\App")
+}
+
+test "weak stopword app names keep their own tokens" {
+    // Apps actually named Rust/Node.js/Edge must not get empty tokens:
+    // the weak words filter the candidate side, with a fallback only
+    // when no distinctive token remains.
+    assert app_tokens(sample_app("Rust", "Acme")).contains("rust")
+    assert app_tokens(sample_app("Node.js", "Acme")).contains("node")
+    assert app_tokens(sample_app("Edge", "Acme")).contains("edge")
+    assert app_tokens(sample_app("Microsoft Edge", "Microsoft")).contains("edge")
+    assert candidate_exe_names(sample_app("Rust", "Acme")).contains("rust.exe")
+    // Candidate side stays stopworded.
+    assert !words("core keeper").contains("core")
+    assert !words("rust service").contains("rust")
+}
+
+test "elapsed nanoseconds to milliseconds" {
+    assert elapsed_ms_from_ns(1000000000, 1205786000) == 205
+    assert elapsed_ms_from_ns(0, 1000000) == 1
+    assert elapsed_ms_from_ns(0, 999999) == 0
+    assert elapsed_ms_from_ns(500, 500) == 0
+    assert elapsed_ms_from_ns(900, 500) == 0
+}
+
+test "arp size and date helpers" {
+    assert kb_to_bytes(2048) == 2097152
+    assert kb_to_bytes(0) == 0
+    assert parse_arp_date("20261119") == "2026-11-19"
+    assert parse_arp_date(" 20260209 ") == "2026-02-09"
+    assert parse_arp_date("") == ""
+    assert parse_arp_date("2026-11-19") == ""
+    assert parse_arp_date("2026ab19") == ""
+}
+
+test "uninstall path extraction" {
+    assert uninstall_exe_path("\"C:\\Program Files\\Foo\\unins000.exe\" /SILENT") == "C:\\Program Files\\Foo\\unins000.exe"
+    assert uninstall_exe_path("C:\\Program Files\\Foo\\unins000.exe /SILENT") == "C:\\Program Files\\Foo\\unins000.exe"
+    assert uninstall_exe_path("MsiExec.exe /X{F4AA4A08-1111-2222-3333-444444444444}") == ""
+    assert uninstall_exe_path("") == ""
+    // G1 native alignment: a .exe inside a folder segment is not the exe
+    // boundary (native scans for .exe followed by space/tab/end).
+    assert uninstall_exe_path("C:\\Foo.exe.dir\\my app\\unins000.exe /SILENT") == "C:\\Foo.exe.dir\\my app\\unins000.exe"
+    assert uninstall_exe_path("C:\\Foo\\unins000.exe\t/SILENT") == "C:\\Foo\\unins000.exe"
+    assert uninstall_exe_path("C:\\Foo\\unins000.exe") == "C:\\Foo\\unins000.exe"
+}
+
+test "matching rules and finding cap for per-app scan" {
+    provide { std.sys.SystemEnv } {
+    let app = sample_app("Google Chrome", "Google LLC")
+    let rules: Vec<Rule> = [
+        sample_rule("chrome-cache", "Google Chrome", "%LOCALAPPDATA%\\Google\\Chrome\\Cache"),
+        sample_rule("firefox-cache", "Mozilla Firefox", "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\cache2"),
+        sample_rule("bad", "Google Chrome", "C:\\Windows\\System32"),
+    ]
+    let matched = matching_rules(app, rules)
+    assert matched.len() == 1
+    assert matched[0].id == "chrome-cache"
+    let items: Vec<Finding> = []
+    let i: u64 = 0
+    while i < 300 {
+        items.push(sample_finding("f$i", FindingKind.File, "C:\\Users\\sample\\AppData\\Local\\Foo\\f$i"))
+        i = i + 1
+    }
+    assert cap_findings(items, 200).len() == 200
+    let one: Vec<Finding> = [sample_finding("one", FindingKind.App, "arp")]
+    assert cap_findings(one, 200).len() == 1
+    }
+}
+test "ARP keeps hyphenated product names" {
+    assert !is_guid_like("Visual-Studio-Code-User-Installer-x64")
+    assert !is_guid_like("{Z4AA4A08-1111-2222-3333-444444444444}")
+}
+
+test "ARP calendar dates" {
+    assert parse_arp_date("20261345") == ""
+    assert parse_arp_date("20260230") == ""
+    assert parse_arp_date("20260000") == ""
+    assert parse_arp_date("19000229") == ""
+    assert parse_arp_date("20000229") == "2000-02-29"
+    assert parse_arp_date("20240431") == ""
+}
+
+test "inventory ordering and search reset paging" {
+    let s = empty_state()
+    assert s.sort_col == 3u8
+    assert s.sort_desc
+    s.sort_col = 0u8
+    s.sort_desc = false
+    s.apps = [sample_app("Zulu", "Publisher"), sample_app("Alpha", "Other")]
+    s.page_start = MAX_MAIN_ROWS
+    rebuild_order(mut s)
+    assert s.page_start == 0
+    assert s.order[0] == 1
+    s.query = " PUBLISHER "
+    rebuild_order(mut s)
+    assert s.order.len() == 1
+    assert s.order[0] == 0
+}
+
+test "export includes checked findings only" {
+    let s = empty_state()
+    s.depth_findings = [sample_finding("one", FindingKind.File, "a"), sample_finding("two", FindingKind.File, "b")]
+    s.depth_checked = [false, true]
+    let picked = selected_findings(s)
+    assert picked.len() == 1
+    assert picked[0].name == "two"
+}
+
+test "desktop and Store include Microsoft by default and hide it only on request" {
+    let s = empty_state()
+    let store = sample_app("Store app", "Microsoft Corporation")
+    store.source = "Store\\example"
+    s.apps = [
+        sample_app("A", " Microsoft Corporation "),
+        sample_app("B", "Microsoft Partner"),
+        store,
+        sample_app("Microsoft Visual C++ Redistributable", ""),
+        sample_app("Microsoft", ""),
+        sample_app("Contoso Microsoft Tool", ""),
+        sample_app("MICROSOFT Edge", ""),
+    ]
+    rebuild_order(mut s)
+    assert s.order.len() == 6
+    s.hide_ms = true
+    rebuild_order(mut s)
+    assert s.order == [1u64, 4u64, 5u64]
+    s.store_tab = true
+    rebuild_order(mut s)
+    assert s.order.len() == 0
+    s.hide_ms = false
+    rebuild_order(mut s)
+    assert s.order.len() == 1 && s.order[0] == 2
+    s.store_tab = false
+    rebuild_order(mut s)
+    assert s.order.len() == 6
+}
+
+test "size filter includes all installer types and clears stale selection" {
+    let s = empty_state()
+    let a = sample_app("One", "A")
+    a.size_bytes = 1073741824
+    a.msi = true
+    let b = sample_app("Two", "B")
+    b.size_bytes = 1073741825
+    b.source = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Two"
+    s.apps = [a, b]
+    s.selected = 1
+    s.large = true
+    rebuild_order(mut s)
+    assert s.visible_bytes == 2147483649
+    assert s.order.len() == 2
+    assert s.selected == 1u64
+    s.query = "no results"
+    rebuild_order(mut s)
+    assert s.visible_bytes == 0
+    assert s.order.len() == 0
+    assert s.selected == std.u64.MAX
+}
+
+test "MSI handoff only considers a whole product key" {
+    let a = sample_app("One", "A")
+    let code = "{12345678-ABCD-1234-ABCD-123456789012}"
+    a.source = "HKLM\\SOFTWARE\\Uninstall\\$code"
+    assert product_code(a) == ""
+    a.msi = true
+    assert product_code(a) == code
+    a.source = "MSI\\$code /quiet"
+    assert product_code(a) == ""
+    a.source = "MSI\\$code\\extra"
+    assert product_code(a) == ""
+}
+test "archive associations and version numbers are not ownership signals" {
+    let toks = app_tokens(sample_app("7-Zip 26.06 (x64 edition)", "Igor Pavlov"))
+    assert matches_tokens("7-Zip", toks)
+    assert matches_tokens("7zip.exe", toks)
+    assert !matches_tokens(".bzip2", toks)
+    assert !matches_tokens(".gzip", toks)
+    assert !matches_tokens("Other Edition", toks)
+    assert !matches_tokens("Igor", toks)
+    assert !matches_tokens("tool-1234", app_tokens(sample_app("Widget 1234", "Acme")))
+}
+
+test "token matching avoids generic substrings" {
+    let toks = lower_vec(app_tokens(sample_app("Ready or Not", "Hooded Horse")))
+    assert !matches_tokens_lower("onenote.exe", toks)
+    assert !matches_tokens_lower("notepad.exe", toks)
+    let srv = lower_vec(app_tokens(sample_app("Necesse Dedicated Server", "Fair Games")))
+    assert !matches_tokens_lower("skypeserver.exe", srv)
+    assert norm_path("\\\\server\\share\\dir") == "\\\\server\\share\\dir"
+}
+
+test "install dates render as readable month names" {
+    assert format_date("2026-12-27") == "Dec 27, 2026"
+    assert format_date("2026-01-05") == "Jan 05, 2026"
+    assert format_date("") == "—"
+    assert clamp_col(10.0, 52.0, 220.0) == 52.0
+    assert clamp_col(999.0, 52.0, 220.0) == 220.0
+}
+
+test "clipped paths preserve the last graphemes" {
+    assert ui_clip_head("0123456789", 4) == "…789"
+    assert ui_clip_head("aβc😀e", 4) == "…c😀e"
+    assert ui_clip_head("short", 6) == "short"
+    assert ui_clip_head("abc", 0) == ""
+}
+test "removal hints distinguish refusal from available recovery" {
+    let s = empty_state()
+    assert removal_hint(s).contains("No verified")
+    s.native_ready = -22
+    assert removal_hint(s).contains("Unsupported")
+    s.depth_native = false
+    s.force_result = -11
+    assert removal_hint(s).contains("No installation folder")
+    s.force_result = 1
+    assert removal_hint(s).contains("Recycle Bin")
+}
+
+test "UAC policy and process rights are independent" {
+    assert access_label(5) == "Admin · UAC off"
+    assert access_label(4) == "Standard · UAC off"
+    assert access_label(3) == "Admin · UAC on"
+    assert access_label(2) == "Standard · UAC on"
+    assert force_hint(-13).contains("denied")
+    assert force_hint(-10).contains("MSI")
+    assert !force_hint(-12).contains("administrator")
+}
+
+test "running app must be closed before either removal path" {
+    let s = empty_state()
+    s.force_result = -25
+    s.native_ready = 1
+    assert removal_hint(s).contains("Close app")
+    s.depth_native = false
+    assert removal_hint(s).contains("Close app")
+    assert force_hint(-24).contains("Another installation")
+}
+
+test "background process and running-install hints are specific" {
+    let s = empty_state()
+    s.force_result = -27
+    assert force_hint(-27).contains("background process")
+    s.depth_native = false
+    assert removal_hint(s).contains("background process")
+}
+
+test "access labels report role and UAC policy separately" {
+    assert access_label(5) == "Admin · UAC off"
+    assert access_label(4) == "Standard · UAC off"
+    assert access_label(3) == "Admin · UAC on"
+    assert access_label(2) == "Standard · UAC on"
+    assert access_label(1) == "Admin"
+    assert access_label(0) == "Standard"
+}
+
+test "restart results distinguish pending, removed and still registered" {
+    assert restart_note(0) == ""
+    assert restart_note(1).contains("pending")
+    assert restart_note(2).contains("removed")
+    assert restart_note(3).contains("remains")
+    assert force_hint(-27).contains("background process")
+}
+
+fn cross_drive_env() needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("WINDIR", "D:\\Windows")
+    std.sys.Env.Test.set("ProgramFiles", "E:\\Program Files")
+    std.sys.Env.Test.set("ProgramFiles(x86)", "E:\\Program Files (x86)")
+    std.sys.Env.Test.set("ProgramData", "D:\\ProgramData")
+    std.sys.Env.Test.set("LOCALAPPDATA", "E:\\Users\\bob\\AppData\\Local")
+    std.sys.Env.Test.set("APPDATA", "E:\\Users\\bob\\AppData\\Roaming")
+    std.sys.Env.Test.set("USERPROFILE", "E:\\Users\\bob")
+    std.sys.Env.Test.set("PUBLIC", "E:\\Users\\Public")
+}
+
+test "protected roots cover Windows on any drive" {
+    provide { std.sys.SystemEnv } {
+        assert is_protected("D:\\Windows\\System32\\drivers\\etc\\hosts")
+        assert is_protected("E:\\Program Files\\Common Files\\Vendor")
+        assert is_protected("D:\\ProgramData\\Microsoft\\Cache")
+        assert !is_protected("Q:\\Software\\TablePlus")
+    }
+}
+
+test "protected roots adapt to Windows on D and Program Files on E" {
+    provide { std.sys.Env.Test } {
+        cross_drive_env()
+        assert is_protected("D:\\Windows\\System32\\drivers\\etc\\hosts")
+        assert is_protected("D:\\Windows")
+        assert !is_protected("D:\\Games\\MyApp")
+        assert !is_protected("E:\\Program Files\\Vendor")
+    }
+}
+
+test "protected roots cover Common Files on another drive" {
+    provide { std.sys.Env.Test } {
+        cross_drive_env()
+        assert is_protected("E:\\Program Files\\Common Files\\Vendor")
+        assert is_protected("E:\\Program Files (x86)\\Common Files\\Vendor")
+        assert is_protected("C:\\Program Files\\Common Files\\Vendor")
+        assert is_protected("D:\\ProgramData\\Microsoft\\Cache")
+        assert !is_protected("E:\\Program Files\\Vendor\\app.exe")
+    }
+}
+
+test "protected roots cover any user documents on another drive" {
+    provide { std.sys.Env.Test } {
+        cross_drive_env()
+        assert is_protected("E:\\Users\\bob\\Documents\\secret.txt")
+        assert is_protected("D:\\Users\\alice\\Documents\\secret.txt")
+        assert is_protected("D:\\Users\\alice\\Desktop\\notes.txt")
+        assert is_protected("E:\\Users\\bob\\AppData\\Local\\Microsoft\\Edge\\Cache")
+        assert is_protected("E:\\Users\\bob\\AppData\\Roaming\\Microsoft\\Windows")
+        assert is_protected("\\\\?\\E:\\Users\\bob\\Documents\\secret.txt")
+        assert is_protected("E:/Users/bob/Documents/secret.txt")
+        assert !is_protected("E:\\Users\\bob\\AppData\\Local\\Foo")
+    }
+}
+
+test "normal third-party apps on Q and D are not protected" {
+    provide { std.sys.Env.Test } {
+        cross_drive_env()
+        assert !is_protected("Q:\\Software\\TablePlus")
+        assert !is_protected("D:\\Games\\Cyberpunk")
+        assert !is_protected("E:\\Program Files\\Vendor\\app.exe")
+        assert !is_protected("Q:\\PROJECTS\\bleed\\build")
+    }
+}
+
+test "gap force_reason exhaustive codes" {
+    assert force_reason(1) == "force eligible"
+    assert force_reason(0) == "force not eligible"
+    assert force_reason(-3).contains("registration remains")
+    assert force_reason(-10).contains("MSI")
+    assert force_reason(-11).contains("no registered install folder")
+    assert force_reason(-12).contains("ownership not verified")
+    assert force_reason(-13).contains("denied access")
+    assert force_reason(-14).contains("changed or unreadable")
+    assert force_reason(-15).contains("mismatched")
+    assert force_reason(-16).contains("dedicated uninstaller")
+    assert force_reason(-17).contains("denied permission")
+    assert force_reason(-18).contains("recovery key")
+    assert force_reason(-19).contains("could not move")
+    assert force_reason(-20).contains("could not remove the registration")
+    assert force_reason(-24).contains("another installation")
+    assert force_reason(-25).contains("normal exit")
+    assert force_reason(-27).contains("background process")
+    assert force_reason(-99).contains("-99")
+    assert force_reason(7).contains("7")
+}
+
+test "gap force_hint exhaustive codes never steer" {
+    assert force_hint(1).contains("Recycle Bin")
+    assert force_hint(-3).contains("could not be removed")
+    assert force_hint(-10).contains("MSI")
+    assert force_hint(-11).contains("No installation folder")
+    assert force_hint(-12).contains("outside allowed ownership")
+    assert force_hint(-13).contains("denied")
+    assert force_hint(-14).contains("changed or could not be read")
+    assert force_hint(-15).contains("Protected registration")
+    assert force_hint(-16).contains("dedicated uninstaller")
+    assert force_hint(-17).contains("denied permission")
+    assert force_hint(-19).contains("Could not send")
+    assert force_hint(-30).contains("Restore point")
+    assert force_hint(-24).contains("Another installation")
+    assert force_hint(-25).contains("Close app")
+    assert force_hint(-27).contains("background process")
+    for code in [-3i32, -10, -11, -12, -13, -14, -15, -16, -17, -19, -24, -25, -27, -30, 0, 1, -99] {
+        assert !force_hint(code).contains("Try Uninstall")
+        assert !force_hint(code).contains("Use Uninstall")
+    }
+}
+
+test "gap guid_from_text negatives and later valid guid" {
+    assert guid_from_text("") == ""
+    assert guid_from_text("no guid here") == ""
+    assert guid_from_text("{not-a-guid}") == ""
+    assert guid_from_text("{12345678-1234-1234-1234-1234567890AB") == ""
+    assert guid_from_text("x {Z4AA4A08-1111-2222-3333-444444444444} y {F4AA4A08-1111-2222-3333-444444444444} z") == "{F4AA4A08-1111-2222-3333-444444444444}"
+    assert guid_from_text("MsiExec.exe /X{F4AA4A08-1111-2222-3333-444444444444}") == "{F4AA4A08-1111-2222-3333-444444444444}"
+}
+
+test "gap display_icon_parent and folder_parent negatives" {
+    assert display_icon_parent("") == ""
+    assert display_icon_parent("C:\\Foo\\bar.txt") == ""
+    assert display_icon_parent("bar.exe") == ""
+    assert display_icon_parent("C:\\Foo\\bar.exe,0") == "C:\\Foo"
+    assert display_icon_parent("\"C:\\Foo Bar\\bar.dll\",-1") == "C:\\Foo Bar"
+    assert display_icon_parent("C:\\Foo\\bar.ico") == "C:\\Foo"
+    assert display_icon_parent("C:\\Foo\\bar.exe extra") == ""
+    assert folder_parent("") == ""
+    assert folder_parent("foo.exe") == ""
+    assert folder_parent("C:\\Foo\\Bar\\app.exe") == "C:\\Foo\\Bar"
+    assert folder_parent("C:\\app.exe") == "C:\\"
+}
+
+test "gap prefix boundary Bar vs Barista" {
+    assert !force_paths_equal("C:\\Apps\\Bar", "C:\\Apps\\Barista")
+    assert !force_paths_equal("C:\\Apps\\Barista", "C:\\Apps\\Bar")
+    assert force_paths_equal("C:\\Apps\\Bar", "c:\\apps\\bar\\")
+    let a = sample_app("Bar", "Acme")
+    a.install_location = "C:\\Apps\\Barista"
+    assert !force_concrete_folders(a).contains("C:\\Apps\\Bar")
+}
+
+test "gap arp_guid also from uninstall string guid" {
+    let guid = "{F4AA4A08-1111-2222-3333-444444444444}"
+    let products: Vec<(str, str)> = [(guid.lower(), guid.clone())]
+    assert arp_guid_from_uninstall("SomeKey", "Google Chrome", products.view_of(), "MsiExec.exe /X${guid}") == guid
+    assert arp_guid_from_uninstall("SomeKey", "Google Chrome", products.view_of(), "\"C:\\Apps\\Foo\\unins.exe\"") == ""
+    assert arp_guid_from_uninstall(guid, "Google Chrome", products.view_of(), "") == guid
+    assert arp_guid_from_uninstall("SomeKey", guid, products.view_of(), "") == guid
+}
+
+test "gap msi fallback cache key" {
+    assert msi_cache_key("{ABC}", "InstallLocation") == "{abc}|InstallLocation"
+    assert msi_cache_key("{abc}", "InstallLocation") == msi_cache_key("{ABC}", "InstallLocation")
+    assert msi_cache_key("{abc}", "Publisher") != msi_cache_key("{abc}", "InstallLocation")
+}
+
+test "gap publisher nested and Programs folders" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\sample\\AppData\\Local")
+        std.sys.Env.Test.set("APPDATA", "C:\\Users\\sample\\AppData\\Roaming")
+        std.sys.Env.Test.set("PROGRAMDATA", "C:\\ProgramData")
+        let out = publisher_nested_folders("Foo Widget", "Acme Corp")
+        assert out.contains("C:\\Users\\sample\\AppData\\Local\\Programs\\Foo Widget")
+        assert out.contains("C:\\Users\\sample\\AppData\\Local\\Acme Corp\\Foo Widget")
+        assert out.contains("C:\\Users\\sample\\AppData\\Roaming\\Acme Corp\\Foo Widget")
+        assert out.contains("C:\\ProgramData\\Acme Corp\\Foo Widget")
+        let bare = publisher_nested_folders("Foo Widget", "")
+        assert bare.contains("C:\\Users\\sample\\AppData\\Local\\Programs\\Foo Widget")
+        assert !bare.contains("C:\\Users\\sample\\AppData\\Local\\\\Foo Widget")
+        let bad = publisher_nested_folders("Foo Widget", "Bad\\Publisher")
+        for p in bad { assert !p.contains("Bad\\Publisher") }
+    }
+}
+
+test "gap blank location resolvable via unquoted uninstaller" {
+    let a = sample_app("Foo", "Acme")
+    a.uninstall_string = "C:\\Program Files\\Foo\\unins000.exe /SILENT"
+    let folders = force_concrete_folders(a)
+    assert folders.contains("C:\\Program Files\\Foo")
+    assert force_folder_resolvable(a)
+    let b = sample_app("Foo", "Acme")
+    b.uninstall_string = "MsiExec.exe /X{F4AA4A08-1111-2222-3333-444444444444}"
+    assert force_concrete_folders(b).len() == 0
+}
+
+test "gap packed guid hex encoding" {
+    assert packed_guid_hex("{12345678-9ABC-DEF0-1234-567890ABCDEF}") == "87654321CBA90FED2143658709BADCFE"
+    assert packed_guid_hex("{F4AA4A08-1111-2222-3333-444444444444}").len() == 32
+    assert packed_guid_hex("not-a-guid") == ""
+    assert packed_guid_hex("") == ""
+}
+
+test "gap run keys include HKCU RunOnce and WOW64 Run" {
+    let keys = run_key_paths()
+    assert keys.contains("HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce")
+    assert keys.contains("HKCU\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run")
+    assert keys.contains("HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce")
+    assert keys.contains("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run")
+    assert keys.contains("HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run")
+}
+
+test "inventory cache path is a self artifact" {
+    assert is_self_artifact("C:\\Users\\sample\\AppData\\Local\\Bleed\\cache\\inventory.tsv")
+    assert is_self_artifact("C:\\Users\\sample\\AppData\\Local\\Bleed\\cache")
+    assert !is_self_artifact("C:\\Users\\sample\\AppData\\Local\\Foo\\cache\\inventory.tsv")
+    assert !is_self_artifact("C:\\Program Files\\Foo\\unins.exe")
+}

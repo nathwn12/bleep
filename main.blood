@@ -1,0 +1,907 @@
+namespace bleed
+
+pub struct CliOptions {
+    pub mode: ScanMode,
+    pub json: bool,
+    pub color: bool,
+    pub rules_dir: Option<str>,
+    pub dry_run: bool,
+    pub help: bool,
+    pub version: bool,
+    pub force: bool = false
+    pub force_batch: bool = false
+    pub silent: bool = false
+    pub portable: Option<str>,
+    pub winget_uninstall: Option<str>,
+    pub undo_tag: Option<str>,
+    pub yes: bool = false
+    pub permanent: bool = false
+    pub purge: Option<str>,
+    pub purge_tag: Option<str>,
+    pub schedule_delete: Option<str>,
+    pub batch: Option<str>,
+    pub batch_file: Option<str>,
+    pub error: Option<str>,
+}
+
+/// Strict 38-character brace-wrapped GUID tag used in HKCU\Software\Bleed\Recovery.
+pub fn valid_purge_tag(s: str) -> bool {
+    s.len() == 38 && s.starts_with("{") && s.ends_with("}") && is_guid_like(s)
+}
+
+/// Human-readable result for bleed_purge return codes (1 ok, 0 not eligible, negative error).
+pub fn purge_report_line(tag: str, rc: i32, apply: i32) -> str {
+    let detail = ""
+    if rc == 1 {
+        if apply == 0 { detail = "eligible" }
+        else if apply == 2 { detail = "purged (permanent delete)" }
+        else { detail = "purged (recycled)" }
+    } else if rc == 0 {
+        detail = "no valid recovery key for this tag"
+    } else if rc == -1 {
+        detail = "error -1: could not delete quarantine folder"
+    } else if rc == -2 {
+        detail = "error -2: could not remove recovery key"
+    } else {
+        detail = "purge error ${rc}"
+    }
+    "${tag}: ${detail}"
+}
+
+/// Winget ids are single tokens (letters, digits, '.', '-', '_').
+/// Anything with spaces, quotes, slashes or a leading '-' is refused
+/// before the native exact-id call so no argument can be smuggled in.
+pub fn valid_winget_id(s: str) -> bool {
+    if s.len() == 0u64 || s.len() >= 256u64 || s.starts_with("-") { return false }
+    if s.contains("..") { return false }
+    let bad = " \t\"/\\|<>`\r\n"
+    let i: u64 = 0
+    while i < s.len() {
+        if bad.contains(s[i..i + 1u64]) { return false }
+        i = i + 1
+    }
+    true
+}
+
+/// Human-readable result for bleed_winget_uninstall return codes.
+pub fn winget_report_line(id: str, rc: i32, apply: i32) -> str {
+    if rc == 1 {
+        if apply == 0 { "${id}: eligible (winget present)" } else { "${id}: winget uninstall finished" }
+    } else if rc == -21 {
+        "${id}: error -21: winget.exe not found under System32"
+    } else if rc == -22 {
+        "${id}: error -22: invalid winget id"
+    } else if rc == -23 {
+        "${id}: error -23: winget uninstall failed"
+    } else if rc == -24 {
+        "${id}: error -24: winget uninstall timed out (180s)"
+    } else {
+        "${id}: winget error ${rc}"
+    }
+}
+
+/// Human-readable result for bleed_portable_remove return codes.
+pub fn portable_report_line(path: str, rc: i32, apply: i32) -> str {
+    if rc == 1 {
+        if apply == 0 { "${path}: eligible (would recycle folder)" } else { "${path}: recycled" }
+    } else if rc == 0 {
+        "${path}: not eligible (protected, shared, missing, or no executable at top level)"
+    } else if rc == -1 {
+        "${path}: error -1: recycle failed"
+    } else {
+        "${path}: portable-remove error ${rc}"
+    }
+}
+
+/// Human-readable result for bleed_undo_tag return codes.
+pub fn undo_report_line(tag: str, rc: i32, apply: i32) -> str {
+    if rc == 1 {
+        if apply == 0 { "${tag}: eligible (quarantine can be restored)" } else { "${tag}: restored" }
+    } else if rc == 0 {
+        "${tag}: not eligible (no recovery record, quarantine missing, or original path present)"
+    } else {
+        "${tag}: undo error ${rc}"
+    }
+}
+
+/// Post-batch leftover tiers: Verified/Likely count as error-tier
+/// (exit stays non-zero); Possible-tier is reported only and is never
+/// auto-deleted by verification.
+pub fn leftover_tier_counts(confs: Vec<Confidence>) -> (u64, u64) {
+    let err: u64 = 0
+    let poss: u64 = 0
+    for c in confs {
+        if c is Confidence.Possible { poss = poss + 1u64 }
+        else { err = err + 1u64 }
+    }
+    (err, poss)
+}
+
+/// Absolute System32 winget path for previews (never a PATH lookup).
+pub fn winget_exe_path() -> str needs { std.sys.Env } {
+    "${expand_env("%SystemRoot%")}\\System32\\winget.exe"
+}
+
+fn tier(s: str) -> Option<ScanMode> {
+    let t = s.trim().lower()
+    if t == "ultra-fast" || t == "ultrafast" || t == "0" { return Option.Some(ScanMode.UltraFast) }
+    if t == "fast" || t == "1" { return Option.Some(ScanMode.Fast) }
+    if t == "default" || t == "2" { return Option.Some(ScanMode.Default) }
+    if t == "deep" || t == "3" { return Option.Some(ScanMode.Deep) }
+    Option.None
+}
+
+pub fn parse_args(args: Vec<str>) -> CliOptions {
+    let o = CliOptions {
+        mode: ScanMode.UltraFast,
+        json: false,
+        color: true,
+        rules_dir: Option.None,
+        dry_run: false,
+        help: false,
+        version: false,
+        portable: Option.None,
+        winget_uninstall: Option.None,
+        undo_tag: Option.None,
+        purge: Option.None,
+        purge_tag: Option.None,
+        schedule_delete: Option.None,
+        batch: Option.None,
+        batch_file: Option.None,
+        error: Option.None,
+    }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--help" || a == "-h" {
+            o.help = true
+        } else if a == "--version" || a == "-V" {
+            o.version = true
+        } else if a == "--json" {
+            o.json = true
+        } else if a == "--no-color" {
+            o.color = false
+        } else if a == "--dry-run" {
+            o.dry_run = true
+        } else if a == "--force-batch" {
+            o.force_batch = true
+        } else if a == "--silent" {
+            o.silent = true
+        } else if a == "--portable" || a == "--winget-uninstall" || a == "--undo" {
+            if i + 1 >= args.len() {
+                if o.error is .None { o.error = Option.Some("missing value after $a") }
+            } else {
+                let v = args[i + 1].clone()
+                if a == "--portable" {
+                    if v.trim().len() == 0u64 {
+                        if o.error is .None { o.error = Option.Some("empty portable path") }
+                    } else if o.portable is .Some(_) {
+                        o.error = Option.Some("choose one portable path")
+                    } else { o.portable = Option.Some(v) }
+                } else if a == "--winget-uninstall" {
+                    if !valid_winget_id(v) {
+                        if o.error is .None { o.error = Option.Some("invalid winget id: $v") }
+                    } else if o.winget_uninstall is .Some(_) {
+                        o.error = Option.Some("choose one winget id")
+                    } else { o.winget_uninstall = Option.Some(v) }
+                } else {
+                    if !valid_purge_tag(v) {
+                        if o.error is .None { o.error = Option.Some("invalid undo tag GUID: $v") }
+                    } else if o.undo_tag is .Some(_) {
+                        o.error = Option.Some("choose one undo tag")
+                    } else { o.undo_tag = Option.Some(v) }
+                }
+                i = i + 1
+            }
+        } else if a.starts_with("--portable=") {
+            let v = a[11..].clone()
+            if v.trim().len() == 0u64 {
+                if o.error is .None { o.error = Option.Some("empty portable path") }
+            } else if o.portable is .Some(_) {
+                o.error = Option.Some("choose one portable path")
+            } else { o.portable = Option.Some(v) }
+        } else if a.starts_with("--winget-uninstall=") {
+            let v = a[19..].clone()
+            if !valid_winget_id(v) {
+                if o.error is .None { o.error = Option.Some("invalid winget id: $v") }
+            } else if o.winget_uninstall is .Some(_) {
+                o.error = Option.Some("choose one winget id")
+            } else { o.winget_uninstall = Option.Some(v) }
+        } else if a.starts_with("--undo=") {
+            let v = a[7..].clone()
+            if !valid_purge_tag(v) {
+                if o.error is .None { o.error = Option.Some("invalid undo tag GUID: $v") }
+            } else if o.undo_tag is .Some(_) {
+                o.error = Option.Some("choose one undo tag")
+            } else { o.undo_tag = Option.Some(v) }
+        } else if a == "--yes" {
+            o.yes = true
+        } else if a == "--permanent" {
+            o.permanent = true
+        } else if a == "--purge-tag" {
+            if i + 1 >= args.len() {
+                if o.error is .None { o.error = Option.Some("missing value after $a") }
+            } else {
+                let v = args[i + 1].clone()
+                if !valid_purge_tag(v) {
+                    if o.error is .None { o.error = Option.Some("invalid purge tag GUID: $v") }
+                } else if o.purge_tag is .Some(_) {
+                    o.error = Option.Some("choose one purge tag")
+                } else {
+                    o.purge_tag = Option.Some(v)
+                }
+                i = i + 1
+            }
+        } else if a.starts_with("--purge-tag=") {
+            let v = a[12..].clone()
+            if !valid_purge_tag(v) {
+                if o.error is .None { o.error = Option.Some("invalid purge tag GUID: $v") }
+            } else if o.purge_tag is .Some(_) {
+                o.error = Option.Some("choose one purge tag")
+            } else {
+                o.purge_tag = Option.Some(v)
+            }
+        } else if a == "--schedule-delete" {
+            if i + 1 >= args.len() {
+                if o.error is .None { o.error = Option.Some("missing value after $a") }
+            } else {
+                let v = args[i + 1].clone()
+                if v.trim().len() == 0u64 {
+                    if o.error is .None { o.error = Option.Some("empty schedule-delete path") }
+                } else if o.schedule_delete is .Some(_) {
+                    o.error = Option.Some("choose one schedule-delete path")
+                } else {
+                    o.schedule_delete = Option.Some(v)
+                }
+                i = i + 1
+            }
+        } else if a.starts_with("--schedule-delete=") {
+            let v = a[18..].clone()
+            if v.trim().len() == 0u64 {
+                if o.error is .None { o.error = Option.Some("empty schedule-delete path") }
+            } else if o.schedule_delete is .Some(_) {
+                o.error = Option.Some("choose one schedule-delete path")
+            } else {
+                o.schedule_delete = Option.Some(v)
+            }
+        } else if a == "--batch" || a == "--batch-file" {
+            if i + 1 >= args.len() {
+                if o.error is .None { o.error = Option.Some("missing value after $a") }
+            } else {
+                let v = args[i + 1].clone()
+                if o.batch is .Some(_) || o.batch_file is .Some(_) {
+                    o.error = Option.Some("choose one batch source")
+                }
+                if a == "--batch" { o.batch = Option.Some(v) } else { o.batch_file = Option.Some(v) }
+                i = i + 1
+            }
+        } else if a.starts_with("--batch=") {
+            if o.batch is .Some(_) || o.batch_file is .Some(_) {
+                o.error = Option.Some("choose one batch source")
+            }
+            o.batch = Option.Some(a[8..].clone())
+        } else if a.starts_with("--batch-file=") {
+            if o.batch is .Some(_) || o.batch_file is .Some(_) {
+                o.error = Option.Some("choose one batch source")
+            }
+            o.batch_file = Option.Some(a[13..].clone())
+        } else if a == "--mode" || a == "-m" || a == "--rules" || a == "--purge" || a == "--uninstall" {
+            if i + 1 >= args.len() {
+                if o.error is .None { o.error = Option.Some("missing value after $a") }
+            } else {
+                let v = args[i + 1].clone()
+                if a == "--mode" || a == "-m" {
+                    let t = tier(v)
+                    if t is .Some(m) { o.mode = m }
+                    else if o.error is .None { o.error = Option.Some("unknown mode: $v") }
+                } else if a == "--rules" {
+                    o.rules_dir = Option.Some(v)
+                } else {
+                    if o.purge is .Some(_) { o.error = Option.Some("choose one uninstall target") }
+                    o.force = a == "--purge"
+                    o.purge = Option.Some(v)
+                }
+                i = i + 1
+            }
+        } else if a.starts_with("--mode=") {
+            let v = a[7..].clone()
+            let t = tier(v)
+            if t is .Some(m) { o.mode = m }
+            else if o.error is .None { o.error = Option.Some("unknown mode: $v") }
+        } else if a.starts_with("--rules=") {
+            o.rules_dir = Option.Some(a[8..].clone())
+        } else if a == "--ultra-fast" {
+            o.mode = ScanMode.UltraFast
+        } else if a == "--fast" {
+            o.mode = ScanMode.Fast
+        } else if a == "--default" {
+            o.mode = ScanMode.Default
+        } else if a == "--deep" {
+            o.mode = ScanMode.Deep
+        } else {
+            let t = tier(a)
+            if t is .Some(m) {
+                o.mode = m
+            } else if o.error is .None {
+                o.error = Option.Some("unknown option: $a")
+            }
+        }
+        i = i + 1
+    }
+    if (o.batch is .Some(_) || o.batch_file is .Some(_) || o.purge_tag is .Some(_) || o.schedule_delete is .Some(_)) && o.purge is .Some(_) {
+        o.error = Option.Some("choose one uninstall target")
+    }
+    if o.purge_tag is .Some(_) && (o.batch is .Some(_) || o.batch_file is .Some(_) || o.schedule_delete is .Some(_)) {
+        o.error = Option.Some("choose one uninstall target")
+    }
+    if o.schedule_delete is .Some(_) && (o.batch is .Some(_) || o.batch_file is .Some(_)) {
+        o.error = Option.Some("choose one uninstall target")
+    }
+    let w2_target = o.portable is .Some(_) || o.winget_uninstall is .Some(_) || o.undo_tag is .Some(_)
+    if w2_target && (o.purge is .Some(_) || o.batch is .Some(_) || o.batch_file is .Some(_) ||
+        o.purge_tag is .Some(_) || o.schedule_delete is .Some(_)) {
+        o.error = Option.Some("choose one uninstall target")
+    }
+    let w2_count: i32 = (if o.portable is .Some(_) { 1i32 } else { 0i32 }) +
+        (if o.winget_uninstall is .Some(_) { 1i32 } else { 0i32 }) +
+        (if o.undo_tag is .Some(_) { 1i32 } else { 0i32 })
+    if w2_count > 1i32 {
+        o.error = Option.Some("choose one uninstall target")
+    }
+    if o.silent && !(o.batch is .Some(_) || o.batch_file is .Some(_)) && o.error is .None {
+        o.error = Option.Some("--silent requires --batch or --batch-file")
+    }
+    if o.permanent && o.purge_tag is .None && o.error is .None {
+        o.error = Option.Some("--permanent requires --purge-tag")
+    }
+    o
+}
+
+pub fn help_text() -> str {
+    let out: str = ""
+    out.push("bleed $VERSION - clean-room Windows 10/11 uninstaller\n\n")
+    out.push("Usage:\n  bleed [options] [tier]   Scan (default tier: ultra-fast)\n")
+    out.push("  bleed                    Launch the native GUI (default)\n")
+    out.push("  bleed --gui              Launch the native GUI\n\n")
+    out.push("Tiers (scope, not a magic speed knob):\n  ultra-fast (default)  fast  default  deep\n")
+    out.push("  CLI scans default to ultra-fast; depth is per-app in the GUI via Uninstall,\n")
+    out.push("  not a global depth selector. Windows 10/11 only.\n\n")
+    out.push("Options:\n")
+    out.push("  -m, --mode TIER   Scan tier (ultra-fast|fast|default|deep)\n")
+    out.push("      --ultra-fast  Alias for --mode ultra-fast\n")
+    out.push("      --fast        Alias for --mode fast\n")
+    out.push("      --default     Alias for --mode default\n")
+    out.push("      --deep        Alias for --mode deep\n")
+    out.push("      --gui         Launch the native GUI (first argument; default with no arguments)\n")
+    out.push("      --json        Machine-readable JSON output\n")
+    out.push("      --no-color    Plain text without ANSI escapes\n")
+    out.push("      --rules DIR   Load extra *.json community rule packs from DIR\n")
+    out.push("      --dry-run     Skip uninstall and show inventory\n")
+    out.push("      --uninstall NAME, --purge <name>  Review standard or force removal, respectively\n")
+    out.push("      --batch LIST   Pipe-separated exact names (NAME1|NAME2|...)\n")
+    out.push("      --batch-file PATH  One exact name per line\n")
+    out.push("      --force-batch  Check force quarantine eligibility instead of standard removal\n")
+    out.push("      --silent     With --batch: prefer each app's QuietUninstallString (preview lists silent vs interactive)\n")
+    out.push("      --portable PATH  Preflight (--dry-run) or recycle an explicit portable-app folder\n")
+    out.push("      --winget-uninstall ID  Preflight (--dry-run) or exact-id winget uninstall via System32 winget.exe\n")
+    out.push("      --undo GUID  Preflight (--dry-run) or restore a quarantined folder by recovery tag\n")
+    out.push("      --purge-tag GUID  Preflight (--dry-run) or purge a quarantined recovery tag\n")
+    out.push("      --schedule-delete PATH  Preflight (--dry-run) or schedule an owned folder for deletion on restart\n")
+    out.push("      --permanent   With --purge-tag, delete permanently instead of recycling\n")
+    out.push("      --yes          Confirm batch execution or --purge-tag (required to run)\n")
+    out.push("  -h, --help        Show this help\n")
+    out.push("  -V, --version     Show version\n\n")
+    out.push("Env: BLEED_WORKERS=1..32 forces scan workers (default: auto from logical processors)\n")
+    out.push("Scans read the registry live every fire; no inventory cache is kept.\n")
+    out.push("Safety: built-in rules are conservative; protected roots are never touched.\n")
+    out
+}
+
+/// Batch execution succeeded only when every applied line succeeded.
+pub fn batch_apply_exit(ok: bool) -> u8 {
+    if ok { 0u8 } else { 1u8 }
+}
+
+fn emit(s: str) -> u8 needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(s)?; 0 } catch { std.sys.IoError { .. } => 1 }
+}
+
+fn run_batch_cli(o: CliOptions, apps: Vec<AppEntry>, rules: Vec<Rule>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, WinNativeSys, WinRegSys } {
+    let raw: Vec<str> = []
+    if o.batch is .Some(v) {
+        for piece in v.split("|") { raw.push(piece.clone()) }
+    } else if o.batch_file is .Some(path) {
+        let body = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => return emit("bleed: cannot read batch file: $path\n"),
+            std.Malformed { .. } => return emit("bleed: invalid batch file: $path\n"),
+        }
+        for line in body.lines() { raw.push(line.clone()) }
+    }
+    let (found, missing) = resolve_batch(raw, apps)
+    let out: str = ""
+    out.push("Batch manifest (${found.len()} matched):\n")
+    for a in found {
+        let kind = if a.msi { "msi" } else { "arp" }
+        out.push("  ${a.name} [${kind}] ${a.source}")
+        if o.silent && !o.force_batch && !a.msi && !a.source.starts_with("Store\\") {
+            let q = arp_field_for(a.clone(), "QuietUninstallString")
+            if q.trim().len() > 0u64 { out.push(" [silent: QuietUninstallString]") }
+            else { out.push(" [silent requested: no quiet string; interactive unless Inno/NSIS]") }
+        }
+        out.push("\n")
+    }
+    if o.dry_run {
+        for m in missing { out.push("  unresolved: ${m}\n") }
+        if o.force_batch {
+            for a in found {
+                let rc = WinNativeSys.force_remove(0, wide(a.source), wide(a.name), wide(a.install_location), 0)
+                out.push("  ${a.name}: ${force_reason(rc)}\n")
+                let (traced, report) = call_trace_report(a.clone())
+                if traced > 0 {
+                    out.push("  ${a.name}: ${format_trace_detail_trunc(traced, Option.None, trace_truncated_count(report))}\n")
+                }
+            }
+        }
+        let _ = emit(out)
+        if missing.len() > 0 || found.len() == 0 { return 2 }
+        return 0
+    }
+    if missing.len() > 0 || found.len() == 0 {
+        for m in missing { out.push("bleed: unresolved batch target: ${m}\n") }
+        if found.len() == 0 { out.push("bleed: no exact batch targets matched\n") }
+        let _ = emit(out)
+        return 2
+    }
+    if !o.yes {
+        out.push("Pass --yes to execute this batch.\n")
+        let _ = emit(out)
+        return 2
+    }
+    out.push("\n")
+    let (report, ok_ex) = run_batch_ex(found, o.force_batch, o.dry_run, o.silent)
+    out.push(report)
+    let ok = ok_ex
+    if !o.force_batch {
+        // W2 leftover verification: re-scan each target after removal and
+        // print the tier diff. Possible-tier is reported only (never
+        // auto-deleted); error-tier leftovers keep the exit non-zero.
+        for a in found {
+            let rep = scan_app_leftovers(a, o.mode, rules)
+            let confs: Vec<Confidence> = []
+            for f in rep.findings { confs.push(f.confidence) }
+            let (err, poss) = leftover_tier_counts(confs)
+            out.push("verify ${a.name}: error-tier=${err} possible=${poss}\n")
+            if err > 0u64 { ok = false }
+        }
+    }
+    let _ = emit(out)
+    batch_apply_exit(ok)
+}
+
+fn run_portable_cli(o: CliOptions) -> u8 needs { std.sys.Stdio, std.sys.Env, WinNativeSys } {
+    let path = ""
+    if o.portable is .Some(p) { path = p.clone() } else { return 2 }
+    if is_protected(path) {
+        let _ = emit("${portable_report_line(path, 0, 0)} (protected root)\n")
+        return 1
+    }
+    if o.dry_run {
+        let rc = WinNativeSys.portable_remove(wide(path), 0)
+        let _ = emit("${portable_report_line(path, rc, 0)}\n")
+        if rc == 1 { return 0 }
+        if rc == 0 { return 1 }
+        return 2
+    }
+    if !o.yes {
+        let _ = emit("Pass --yes to recycle this portable folder: $path\n")
+        return 2
+    }
+    let rc = WinNativeSys.portable_remove(wide(path), 1)
+    let _ = emit("${portable_report_line(path, rc, 1)}\n")
+    if rc == 1 { return 0 }
+    if rc == 0 { return 1 }
+    2
+}
+
+fn run_winget_cli(o: CliOptions) -> u8 needs { std.sys.Stdio, std.sys.Env, WinNativeSys } {
+    let id = ""
+    if o.winget_uninstall is .Some(v) { id = v.clone() } else { return 2 }
+    let exe = winget_exe_path()
+    let out: str = ""
+    out.push("winget preview: ${exe} list --id ${id} --exact\n")
+    out.push("winget command: ${exe} uninstall --id ${id} --exact --silent\n")
+    if o.dry_run {
+        let rc = WinNativeSys.winget_uninstall(wide(id), 0)
+        out.push("${winget_report_line(id, rc, 0)}\n")
+        let _ = emit(out)
+        if rc == 1 { return 0 }
+        if rc == 0 { return 1 }
+        return 2
+    }
+    if !o.yes {
+        out.push("Pass --yes to run this winget uninstall.\n")
+        let _ = emit(out)
+        return 2
+    }
+    let rc = WinNativeSys.winget_uninstall(wide(id), 1)
+    out.push("${winget_report_line(id, rc, 1)}\n")
+    let _ = emit(out)
+    if rc == 1 { return 0 }
+    if rc == 0 { return 1 }
+    2
+}
+
+fn run_undo_cli(o: CliOptions) -> u8 needs { std.sys.Stdio, WinNativeSys } {
+    let tag = ""
+    if o.undo_tag is .Some(t) { tag = t.clone() } else { return 2 }
+    if o.dry_run {
+        let rc = WinNativeSys.undo_tag(wide(tag), 0)
+        let _ = emit("${undo_report_line(tag, rc, 0)}\n")
+        if rc == 1 { return 0 }
+        if rc == 0 { return 1 }
+        return 2
+    }
+    if !o.yes {
+        let _ = emit("Pass --yes to restore this quarantined folder (services/tasks are not restored).\n")
+        return 2
+    }
+    let rc = WinNativeSys.undo_tag(wide(tag), 1)
+    let _ = emit("${undo_report_line(tag, rc, 1)}\n")
+    if rc == 1 { return 0 }
+    if rc == 0 { return 1 }
+    2
+}
+
+/// Human-readable result for bleed_schedule_delete return codes.
+pub fn schedule_delete_report_line(path: str, rc: i32, apply: i32) -> str {
+    if rc == 1 {
+        if apply == 0 { "${path}: eligible" } else { "${path}: scheduled for deletion on restart" }
+    } else if rc == 0 {
+        "${path}: not eligible (not an owned, unshared install folder)"
+    } else if rc == -2 {
+        "${path}: error -2: scheduled but restart record failed"
+    } else if rc == -13 {
+        "${path}: error -13: Windows denied permission"
+    } else {
+        "${path}: schedule-delete error ${rc}"
+    }
+}
+
+fn run_schedule_delete_cli(o: CliOptions) -> u8 needs { std.sys.Stdio, WinNativeSys } {
+    let path = ""
+    if o.schedule_delete is .Some(p) { path = p.clone() } else { return 2 }
+    if o.dry_run {
+        let rc = WinNativeSys.schedule_delete(wide(path), 0)
+        let _ = emit("${schedule_delete_report_line(path, rc, 0)}\n")
+        if rc == 1 { return 0 }
+        if rc == 0 { return 1 }
+        return 2
+    }
+    if !o.yes {
+        let _ = emit("Pass --yes to schedule this folder for deletion on restart.\n")
+        return 2
+    }
+    let rc = WinNativeSys.schedule_delete(wide(path), 1)
+    let _ = emit("${schedule_delete_report_line(path, rc, 1)}\n")
+    if rc == 1 { return 0 }
+    if rc == 0 { return 1 }
+    2
+}
+
+fn run_purge_cli(o: CliOptions) -> u8 needs { std.sys.Stdio, WinNativeSys } {
+    let tag = ""
+    if o.purge_tag is .Some(t) { tag = t.clone() } else { return 2 }
+    if o.dry_run {
+        let rc = WinNativeSys.purge_tag(wide(tag), 0)
+        let _ = emit("${purge_report_line(tag, rc, 0)}\n")
+        if rc == 1 { return 0 }
+        if rc == 0 { return 1 }
+        return 2
+    }
+    if !o.yes {
+        let _ = emit("Pass --yes to purge this quarantine entry (add --permanent for permanent delete).\n")
+        return 2
+    }
+    let apply = if o.permanent { 2 } else { 1 }
+    let rc = WinNativeSys.purge_tag(wide(tag), apply)
+    let _ = emit("${purge_report_line(tag, rc, apply)}\n")
+    if rc == 1 { return 0 }
+    if rc == 0 { return 1 }
+    2
+}
+
+/// Hidden worker mode: the GUI spawns a child copy of itself to run
+/// the per-app leftover scan off the UI thread (see ui_depth.blood
+/// begin_depth_scan). Reads the encoded AppEntry request, writes the
+/// encoded findings; exit 0 = result file written, 2 = failed (the
+/// parent falls back to the synchronous scan).
+fn run_depth_scan_job(req_path: str, out_path: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
+    let req: Option<DscanRequest> = try { parse_dscan_request(std.sys.Fs.read_text(req_path)?) } catch { std.sys.IoError { .. } => Option.None, std.Malformed { .. } => Option.None }
+    let .Some(r) = req else { return 2u8 }
+    let rules = expand_rules(builtin_rules())
+    let report = scan_app_leftovers(r.app.clone(), depth_tier(r.tier), rules.clone())
+    let findings = report.findings
+    if r.removal_done {
+        for f in scan_unfinished_names([r.app.name.clone()], rules) { findings.push(f.clone()) }
+    }
+    let out = encode_dscan_result(findings, report.elapsed_ms, report.surfaces, report.errors.clone())
+    try {
+        std.sys.write_text(out_path.clone(), out)?
+        0u8
+    } catch {
+        std.sys.IoError { .. } => 2u8
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    provide { ui.WindowHost } {
+        provide { std.sys.Host, WinRegSys, WinIconSys, WinNativeSys, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() >= 3u64 && args[0] == "--bleed-depth-scan" {
+            return run_depth_scan_job(args[1].clone(), args[2].clone())
+        }
+        if args.len() == 0 || args[0] == "--gui" || args[0] == "-g" {
+            return run_gui("", false)
+        }
+        let o = parse_args(args)
+        if o.error is .Some(msg) {
+            let _ = emit("bleed: $msg\nrun --help for usage\n")
+            return 2
+        }
+        if o.purge is .Some(target) && !o.help && !o.version && !o.dry_run {
+            if target.trim().len() == 0 || o.json || o.rules_dir is .Some(_) { return 2 }
+            return run_gui(target, o.force)
+        }
+        if o.help {
+            return emit(help_text())
+        }
+        if o.version {
+            return emit("bleed $VERSION\n")
+        }
+        if o.purge_tag is .Some(_) {
+            return run_purge_cli(o)
+        }
+        if o.schedule_delete is .Some(_) {
+            return run_schedule_delete_cli(o)
+        }
+        if o.portable is .Some(_) {
+            return run_portable_cli(o)
+        }
+        if o.winget_uninstall is .Some(_) {
+            return run_winget_cli(o)
+        }
+        if o.undo_tag is .Some(_) {
+            return run_undo_cli(o)
+        }
+        let rules = expand_rules(builtin_rules())
+        if o.rules_dir is .Some(dir) {
+            let extra = load_rules(dir)
+            for r in move extra { rules.push(r) }
+        }
+        let report = run_scan(o.mode, rules)
+        if o.batch is .Some(_) || o.batch_file is .Some(_) {
+            return run_batch_cli(o, report.apps, rules)
+        }
+        let body = if o.json {
+            render_json(report)
+        } else {
+            "${banner(o.color)}${render_text(report, o.color)}"
+        }
+        emit(body)
+        }
+    }
+}
+
+test "mode flags" {
+    assert parse_args([]).mode is ScanMode.UltraFast
+    assert parse_args(["--mode", "deep"]).mode is ScanMode.Deep
+    assert parse_args(["-m", "ULTRA-FAST"]).mode is ScanMode.UltraFast
+    assert parse_args(["--mode=fast"]).mode is ScanMode.Fast
+    assert parse_args(["deep"]).mode is ScanMode.Deep
+    assert parse_args(["--ultra-fast"]).mode is ScanMode.UltraFast
+    assert parse_args(["--fast"]).mode is ScanMode.Fast
+    assert parse_args(["--default"]).mode is ScanMode.Default
+    assert parse_args(["-m", "default"]).mode is ScanMode.Default
+    assert parse_args(["default"]).mode is ScanMode.Default
+    assert parse_args(["--deep"]).mode is ScanMode.Deep
+    assert parse_args(["--mode", "nope"]).error is .Some(_)
+}
+
+test "output and rules flags" {
+    let o = parse_args(["--json", "--no-color", "--dry-run", "--rules", "C:\\packs"])
+    assert o.json
+    assert !o.color
+    assert o.dry_run
+    assert o.rules_dir is .Some("C:\\packs")
+    assert o.error is .None
+    assert parse_args(["--rules=C:\\p"]).rules_dir is .Some("C:\\p")
+    assert parse_args(["--purge", "Foo"]).force
+    assert !parse_args(["--uninstall", "Foo"]).force
+    assert parse_args(["--purge", "Foo"]).purge is .Some("Foo")
+    assert parse_args(["-h"]).help
+    assert parse_args(["--version"]).version
+    assert parse_args(["--unknown"]).error is .Some(_)
+}
+
+test "purge tag GUID validation" {
+    let guid = "{12345678-1234-1234-1234-1234567890AB}"
+    assert valid_purge_tag(guid)
+    assert valid_purge_tag("{12345678-1234-1234-1234-1234567890ab}")
+    assert !valid_purge_tag("12345678-1234-1234-1234-1234567890AB")
+    assert !valid_purge_tag("{12345678-1234-1234-1234-1234567890A}")
+    assert !valid_purge_tag("{12345678-1234-1234-1234-1234567890ABC}")
+    assert !valid_purge_tag("[12345678-1234-1234-1234-1234567890AB]")
+    assert !valid_purge_tag("{Z2345678-1234-1234-1234-1234567890AB}")
+    assert !valid_purge_tag("Google Chrome")
+    assert !valid_purge_tag("")
+}
+
+test "purge tag flags" {
+    let guid = "{12345678-1234-1234-1234-1234567890AB}"
+    let p = parse_args(["--purge-tag", guid.clone(), "--dry-run"])
+    assert p.purge_tag is .Some(_)
+    assert p.dry_run
+    assert !p.yes
+    assert !p.permanent
+    assert p.error is .None
+    let y = parse_args(["--purge-tag=${guid}", "--yes", "--permanent"])
+    assert y.purge_tag is .Some(_)
+    assert y.yes
+    assert y.permanent
+    assert y.error is .None
+    assert parse_args(["--purge-tag"]).error is .Some(_)
+    assert parse_args(["--purge-tag", "{BAD}"]).error is .Some(_)
+    assert parse_args(["--purge-tag="]).error is .Some(_)
+    assert parse_args(["--purge-tag", guid.clone(), "--purge-tag", guid.clone()]).error is .Some(_)
+    assert parse_args(["--purge-tag", guid.clone(), "--batch", "A"]).error is .Some(_)
+    assert parse_args(["--purge-tag", guid.clone(), "--purge", "A"]).error is .Some(_)
+    assert parse_args(["--permanent"]).error is .Some(_)
+}
+
+test "purge report formatting" {
+    let guid = "{12345678-1234-1234-1234-1234567890AB}"
+    assert purge_report_line(guid, 1, 0) == "${guid}: eligible"
+    assert purge_report_line(guid, 0, 0) == "${guid}: no valid recovery key for this tag"
+    assert purge_report_line(guid, 1, 1) == "${guid}: purged (recycled)"
+    assert purge_report_line(guid, 1, 2) == "${guid}: purged (permanent delete)"
+    assert purge_report_line(guid, -1, 1).contains("error -1")
+    assert purge_report_line(guid, -2, 1).contains("error -2")
+    assert purge_report_line(guid, -9, 2).contains("purge error -9")
+}
+
+test "help mentions purge safety" {
+    let h = help_text()
+    assert h.contains("--purge <name>")
+    assert h.contains("--purge-tag GUID")
+    assert h.contains("--permanent")
+    assert h.contains("--rules DIR")
+    assert h.contains("--dry-run")
+    assert h.contains("--json")
+    assert h.contains("--batch LIST")
+    assert h.contains("--batch-file PATH")
+    assert h.contains("--force-batch")
+    assert h.contains("--yes")
+}
+
+test "batch flags" {
+    let o = parse_args(["--batch", "Foo|Bar", "--yes"])
+    assert o.batch is .Some("Foo|Bar")
+    assert o.yes
+    assert !o.force_batch
+    assert o.error is .None
+    let f = parse_args(["--batch-file", "C:\\list.txt", "--force-batch"])
+    assert f.batch_file is .Some("C:\\list.txt")
+    assert f.force_batch
+    assert f.error is .None
+    assert parse_args(["--batch=A|B", "--batch-file=C:\\list.txt"]).error is .Some(_)
+    assert parse_args(["--batch", "A", "--batch", "B"]).error is .Some(_)
+    assert parse_args(["--batch"]).error is .Some(_)
+    assert parse_args(["--batch-file"]).error is .Some(_)
+    assert parse_args(["--purge", "One", "--batch", "A"]).error is .Some(_)
+}
+
+test "uninstall requires one target" {
+    assert parse_args(["--uninstall", "One"]).purge is .Some("One")
+    assert parse_args(["--uninstall"]).error is .Some(_)
+    assert parse_args(["--purge", "One", "--uninstall", "Two"]).error is .Some(_)
+    assert parse_args(["--uninstall", "One", "--dry-run"]).dry_run
+}
+
+test "batch apply exit code" {
+    assert batch_apply_exit(true) == 0u8
+    assert batch_apply_exit(false) == 1u8
+}
+
+test "schedule delete flags" {
+    let p = parse_args(["--schedule-delete", "C:\\Apps\\Foo", "--dry-run"])
+    assert p.schedule_delete is .Some("C:\\Apps\\Foo")
+    assert p.dry_run
+    assert p.error is .None
+    let q = parse_args(["--schedule-delete=C:\\Apps\\Foo", "--yes"])
+    assert q.schedule_delete is .Some("C:\\Apps\\Foo")
+    assert q.yes
+    assert parse_args(["--schedule-delete"]).error is .Some(_)
+    assert parse_args(["--schedule-delete="]).error is .Some(_)
+    assert parse_args(["--schedule-delete", "C:\\Apps\\Foo", "--batch", "A"]).error is .Some(_)
+    assert parse_args(["--schedule-delete", "C:\\Apps\\Foo", "--purge-tag", "{12345678-1234-1234-1234-1234567890AB}"]).error is .Some(_)
+    assert schedule_delete_report_line("C:\\Apps\\Foo", 1, 0) == "C:\\Apps\\Foo: eligible"
+    assert schedule_delete_report_line("C:\\Apps\\Foo", 1, 1).contains("scheduled")
+    assert schedule_delete_report_line("C:\\Apps\\Foo", 0, 1).contains("not eligible")
+    assert schedule_delete_report_line("C:\\Apps\\Foo", -13, 1).contains("-13")
+}
+
+test "W2 portable flags" {
+    let p = parse_args(["--portable", "D:\\Tools\\Foo", "--dry-run"])
+    assert p.portable is .Some("D:\\Tools\\Foo")
+    assert p.dry_run
+    assert p.error is .None
+    assert parse_args(["--portable=D:\\Tools\\Foo", "--yes"]).portable is .Some("D:\\Tools\\Foo")
+    assert parse_args(["--portable"]).error is .Some(_)
+    assert parse_args(["--portable="]).error is .Some(_)
+    assert parse_args(["--portable", "D:\\Tools\\Foo", "--batch", "A"]).error is .Some(_)
+    assert portable_report_line("D:\\Tools\\Foo", 1, 0).contains("eligible")
+    assert portable_report_line("D:\\Tools\\Foo", 1, 1).contains("recycled")
+    assert portable_report_line("D:\\Tools\\Foo", 0, 1).contains("not eligible")
+    assert portable_report_line("D:\\Tools\\Foo", -1, 1).contains("error -1")
+}
+
+test "W2 winget flags and id validation" {
+    assert valid_winget_id("Microsoft.PowerToys")
+    assert valid_winget_id("Foo_Bar-1.2")
+    assert !valid_winget_id("")
+    assert !valid_winget_id("-silent")
+    assert !valid_winget_id("a b")
+    assert !valid_winget_id("a/b")
+    assert !valid_winget_id("a\"b")
+    assert !valid_winget_id("a..b")
+    let w = parse_args(["--winget-uninstall", "Microsoft.PowerToys", "--dry-run"])
+    assert w.winget_uninstall is .Some("Microsoft.PowerToys")
+    assert w.error is .None
+    assert parse_args(["--winget-uninstall=Foo.Bar"]).winget_uninstall is .Some("Foo.Bar")
+    assert parse_args(["--winget-uninstall", "a b"]).error is .Some(_)
+    assert parse_args(["--winget-uninstall"]).error is .Some(_)
+    assert parse_args(["--winget-uninstall", "Foo.Bar", "--portable", "D:\\X"]).error is .Some(_)
+    assert winget_report_line("Foo.Bar", 1, 0).contains("eligible")
+    assert winget_report_line("Foo.Bar", 1, 1).contains("finished")
+    assert winget_report_line("Foo.Bar", -21, 1).contains("-21")
+    assert winget_report_line("Foo.Bar", -24, 1).contains("-24")
+}
+
+test "W2 undo flags" {
+    let guid = "{12345678-1234-1234-1234-1234567890AB}"
+    let u = parse_args(["--undo", guid.clone(), "--dry-run"])
+    assert u.undo_tag is .Some(_)
+    assert u.error is .None
+    assert parse_args(["--undo=${guid}"]).undo_tag is .Some(_)
+    assert parse_args(["--undo", "{BAD}"]).error is .Some(_)
+    assert parse_args(["--undo"]).error is .Some(_)
+    assert parse_args(["--undo", guid.clone(), "--purge-tag", guid.clone()]).error is .Some(_)
+    assert undo_report_line(guid, 1, 0).contains("eligible")
+    assert undo_report_line(guid, 1, 1).contains("restored")
+    assert undo_report_line(guid, 0, 1).contains("not eligible")
+}
+
+test "W2 silent flag" {
+    let s = parse_args(["--batch", "Foo", "--silent", "--yes"])
+    assert s.silent
+    assert s.error is .None
+    assert parse_args(["--silent"]).error is .Some(_)
+    assert parse_args(["--silent", "--uninstall", "Foo"]).error is .Some(_)
+}
+
+test "W2 leftover tier counts" {
+    let (err, poss) = leftover_tier_counts([Confidence.Verified, Confidence.Likely, Confidence.Possible, Confidence.Possible])
+    assert err == 2u64
+    assert poss == 2u64
+    let (e2, p2) = leftover_tier_counts([])
+    assert e2 == 0u64
+    assert p2 == 0u64
+}
+
+test "W2 help mentions new verbs" {
+    let h = help_text()
+    assert h.contains("--portable PATH")
+    assert h.contains("--winget-uninstall ID")
+    assert h.contains("--undo GUID")
+    assert h.contains("--silent")
+}

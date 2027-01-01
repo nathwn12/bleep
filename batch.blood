@@ -1,0 +1,807 @@
+namespace bleed
+
+/// 100 ms bounded wait per poll (~30 s ceiling, no unbounded headless loops).
+pub const BATCH_MAX_POLLS: u64 = 300
+
+/// UTF-16 capacity for the trace report buffer shared with the native layer.
+pub const BATCH_TRACE_CAP: u32 = 65536u32
+
+/// Confidence column in a `KIND\tCONF\tPATH\tDETAIL\n` trace line.
+/// Returns -1 for malformed lines (kind outside 1..7, conf outside 0..2, empty path).
+pub fn batch_trace_line_conf(line: str) -> i64 {
+    let cols = line.split("\t")
+    if cols.len() < 4u64 { return -1 }
+    let kind = try { std.num.parse_i64(cols[0].trim())? } catch { std.Malformed { .. } => -1, std.Overflow { .. } => -1 }
+    if kind < 1i64 || kind > 7i64 { return -1 }
+    let conf = try { std.num.parse_i64(cols[1].trim())? } catch { std.Malformed { .. } => -1, std.Overflow { .. } => -1 }
+    if conf < 0i64 || conf > 2i64 { return -1 }
+    if cols[2].trim().len() == 0u64 { return -1 }
+    conf
+}
+
+/// Keep only checked trace lines (CONF >= 1) for clean_trace.
+pub fn filter_checked_trace(report: str) -> str {
+    let out: str = ""
+    for line in report.split("\n") {
+        let row = if line.ends_with("\r") { line[0..line.len() - 1u64].clone() } else { line.clone() }
+        if row.trim().len() == 0u64 { continue }
+        if batch_trace_line_conf(row) >= 1i64 {
+            // Bleed's own recovery data is never a batch target's leftover.
+            let cols = row.split("\t")
+            if cols.len() >= 3u64 && is_self_artifact(cols[2].trim()) { continue }
+            out.push(row)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// Batch output detail: `traced=N` for previews, `traced=N cleaned=M` when applied.
+pub fn format_trace_detail(traced: i32, cleaned: Option<i32>) -> str {
+    if cleaned is .Some(n) { "traced=${traced} cleaned=${n}" } else { "traced=${traced}" }
+}
+
+/// Dropped count from the native kind-0 truncation marker line
+/// (`0\t0\ttruncated\ttruncated dropped=N`); 0 when the report is complete.
+pub fn trace_truncated_count(report: str) -> u64 {
+    for raw in report.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0..raw.len() - 1u64].clone() } else { raw.clone() }
+        let cols = line.split("\t")
+        if cols.len() < 4u64 { continue }
+        if cols[0].trim() != "0" { continue }
+        let detail = cols[3].clone()
+        let at = detail.find_from("dropped=", 0) ?? detail.len()
+        if at >= detail.len() { continue }
+        let start = at + 8u64
+        let n: u64 = 0
+        let i: u64 = start
+        while i < detail.len() {
+            let b = std.text.byte(detail, i)
+            if b < 48u8 || b > 57u8 { break }
+            n = n * 10u64 + (b - 48u8).to_u64()
+            i = i + 1u64
+        }
+        if n > 0u64 { return n }
+    }
+    0u64
+}
+
+/// Trace detail with the truncation suffix when the native report was capped.
+pub fn format_trace_detail_trunc(traced: i32, cleaned: Option<i32>, dropped: u64) -> str {
+    let base = format_trace_detail(traced, cleaned)
+    if dropped > 0u64 { "${base} truncated dropped=${dropped}" } else { base }
+}
+
+/// Recovery tag of a quarantine for this app's ARP source.
+/// Mirrors the GUI's recovery_tag lookup: recovery records live in the hive
+/// of the original registration, so search HKCU first, then HKLM.
+pub fn batch_recovery_tag(a: AppEntry) -> str needs { WinRegSys } {
+    if !std.os.windows() { return "" }
+    let src = a.source.trim().lower()
+    if src.len() == 0u64 { return "" }
+    let root = "Software\\Bleed\\Recovery"
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let tags = list_reg_keys_capped(hive, root, 256)
+        for t in tags {
+            if t.len() != 38u64 || !t.starts_with("{") || !is_guid_like(t) { continue }
+            let sub = "${root}\\${t}"
+            let .Some(orig) = read_reg_str(hive, sub, "BleedOriginalSource") else { continue }
+            if orig.trim().lower() != src { continue }
+            let .Some(_) = read_reg_str(hive, sub, "BleedQuarantinePath") else { continue }
+            return t.clone()
+        }
+    }
+    ""
+}
+
+fn norm_batch_name(s: str) -> str {
+    s.trim().lower()
+}
+
+/// Exact case-insensitive match of each requested name against the inventory.
+/// Duplicate requests and names matching more than one entry are rejected as unresolved.
+pub fn resolve_batch(targets: Vec<str>, apps: Vec<AppEntry>) -> (Vec<AppEntry>, Vec<str>) {
+    let matched: Vec<AppEntry> = []
+    let unresolved: Vec<str> = []
+    let seen: std.Set<str> = std.Set.new<str>()
+    for t in targets {
+        let raw = t.trim()
+        let key = norm_batch_name(raw)
+        if key.len() == 0 {
+            unresolved.push(raw.clone())
+        } else if seen.contains(key.clone()) {
+            unresolved.push("${raw} (duplicate target)")
+        } else {
+            let _ = seen.insert(key.clone())
+            let hits: Vec<AppEntry> = []
+            for a in apps {
+                if norm_batch_name(a.name) == key { hits.push(a.clone()) }
+            }
+            if hits.len() == 1 {
+                matched.push(hits[0].clone())
+            } else if hits.len() == 0 {
+                unresolved.push(raw.clone())
+            } else {
+                unresolved.push("${raw} (ambiguous)")
+            }
+        }
+    }
+    (matched, unresolved)
+}
+
+/// MSI product code from an inventory source key, only when marked as MSI.
+pub fn batch_product_code(a: AppEntry) -> str {
+    if !a.msi { return "" }
+    let key = ""
+    for piece in a.source.split("\\") { key = piece.clone() }
+    if key.len() == 38 && is_guid_like(key) && key.starts_with("{") { key } else { "" }
+}
+
+/// Preflight-only MSI product verification (launch=0, hwnd=0).
+/// Requires a 38-char product code and exact product name match.
+pub fn batch_verified_product(a: AppEntry) -> str needs { WinNativeSys } {
+    let code = batch_product_code(a)
+    if code.len() > 0 && WinNativeSys.msi(0, wide(code), wide(a.name), 0) == 1 { code } else { "" }
+}
+
+pub fn batch_report_line(name: str, status: str, reason: str) -> str {
+    if reason.len() == 0 { "${name}: ${status}" } else { "${name}: ${status} (${reason})" }
+}
+
+pub fn format_batch_report(lines: Vec<str>) -> str {
+    let out: str = ""
+    for line in lines {
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}
+
+pub fn force_reason(rc: i32) -> str {
+    if rc == 1 { return "force eligible" }
+    if rc == 0 { return "force not eligible" }
+    if rc == -10 { return "MSI package; force removal requires a verified install folder" }
+    if rc == -11 { return "no registered install folder" }
+    if rc == -12 { return "folder missing, protected or ownership not verified" }
+    if rc == -13 { return "Windows denied access to the uninstall entry" }
+    if rc == -14 { return "uninstall entry changed or unreadable" }
+    if rc == -15 { return "protected registration or mismatched install path" }
+    if rc == -16 { return "cannot verify dedicated uninstaller and publisher" }
+    if rc == -17 { return "Windows denied permission to move the folder" }
+    if rc == -18 { return "could not save recovery key" }
+    if rc == -19 { return "could not move the installation folder" }
+    if rc == -3 { return "folder moved but registration remains (recovery key saved)" }
+    if rc == -20 { return "could not remove the registration" }
+    if rc == -24 { return "another installation uses this folder" }
+    if rc == -25 { return "close app requests a normal exit" }
+    if rc == -27 { return "background process running from this folder" }
+    "force preflight error ${rc}"
+}
+
+/// One batch report line is a success only for removed / needs restart.
+pub fn batch_line_ok(line: str) -> bool {
+    let mark = line.find_from(": ", 0) ?? line.len()
+    if mark >= line.len() { return false }
+    let rest = line[mark + 2..].clone()
+    let cut = rest.find_from(" (", 0) ?? rest.len()
+    let status = rest[0..cut].clone()
+    status == "removed" || status == "needs restart"
+}
+
+pub fn batch_lines_ok(lines: Vec<str>) -> bool {
+    for line in lines {
+        if !batch_line_ok(line) { return false }
+    }
+    true
+}
+
+/// Parse a native TraceReport manifest (KIND\tCONF\tPATH\tDISP\tERR lines).
+/// Returns the failed count and the failed paths in report order.
+pub fn trace_failures(report: str) -> (u64, Vec<str>) {
+    let paths: Vec<str> = []
+    let failed: u64 = 0
+    for raw in report.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0..raw.len() - 1u64].clone() } else { raw.clone() }
+        let cols = line.split("\t")
+        if cols.len() < 5u64 { continue }
+        if cols[3].trim() != "failed" { continue }
+        failed = failed + 1u64
+        paths.push(cols[2].trim().clone())
+    }
+    (failed, paths)
+}
+
+/// Short reason for the first failed trace entry whose code has a short
+/// label, from its native error code column: 145 folder not empty,
+/// 5 access denied, 32 file in use. Unmapped codes are skipped so a
+/// later mapped reason is never masked by an earlier unmapped failure.
+/// Empty when nothing failed or no failed code has a short label.
+pub fn trace_failure_reason(report: str) -> str {
+    for raw in report.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0..raw.len() - 1u64].clone() } else { raw.clone() }
+        let cols = line.split("\t")
+        if cols.len() < 5u64 { continue }
+        if cols[3].trim() != "failed" { continue }
+        let ec = cols[4].trim()
+        if ec == "145" { return "folder not empty" }
+        if ec == "5" { return "access denied" }
+        if ec == "32" { return "file in use" }
+    }
+    ""
+}
+
+/// True when any failed manifest entry carries ERROR_ACCESS_DENIED (5).
+pub fn trace_failures_need_admin(report: str) -> bool {
+    for raw in report.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0..raw.len() - 1u64].clone() } else { raw.clone() }
+        let cols = line.split("\t")
+        if cols.len() < 5u64 { continue }
+        if cols[3].trim() == "failed" && cols[4].trim() == "5" { return true }
+    }
+    false
+}
+
+/// Short human-readable failure detail from a trace manifest, empty when clean.
+fn failure_detail(report: str) -> str {
+    let (failed, paths) = trace_failures(report)
+    if failed == 0u64 { return "" }
+    let shown: str = ""
+    let i: u64 = 0
+    while i < paths.len() && i < 3u64 {
+        if shown.len() > 0u64 { shown.push("; ") }
+        shown.push(paths[i].clone())
+        i = i + 1u64
+    }
+    let extra = if failed > 3u64 { "; +${failed - 3u64} more" } else { "" }
+    let reason = trace_failure_reason(report)
+    let why = if reason.len() > 0u64 { "; ${reason}" } else { "" }
+    let admin = if reason != "access denied" && trace_failures_need_admin(report) { "; administrator rights may be required" } else { "" }
+    "failed=${failed}: ${shown}${extra}${why}${admin}"
+}
+
+/// Parse a native FindingsReport manifest (KIND\tPATH\tDISP\tERR lines).
+/// Returns the failed count and the failed paths in report order.
+pub fn findings_failures(report: str) -> (u64, Vec<str>) {
+    let paths: Vec<str> = []
+    let failed: u64 = 0
+    for raw in report.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0..raw.len() - 1u64].clone() } else { raw.clone() }
+        let cols = line.split("\t")
+        if cols.len() < 4u64 { continue }
+        if cols[2].trim() != "failed" { continue }
+        failed = failed + 1u64
+        paths.push(cols[1].trim().clone())
+    }
+    (failed, paths)
+}
+
+/// Short reason for the first failed findings entry whose code has a
+/// short label (same continue-past-unmapped semantics as
+/// trace_failure_reason): 145 folder not empty, 5 access denied,
+/// 32 file in use. Findings manifests carry ERR in cols[3].
+pub fn findings_failure_reason(report: str) -> str {
+    for raw in report.split("\n") {
+        let line = if raw.ends_with("\r") { raw[0..raw.len() - 1u64].clone() } else { raw.clone() }
+        let cols = line.split("\t")
+        if cols.len() < 4u64 { continue }
+        if cols[2].trim() != "failed" { continue }
+        let ec = cols[3].trim()
+        if ec == "145" { return "folder not empty" }
+        if ec == "5" { return "access denied" }
+        if ec == "32" { return "file in use" }
+    }
+    ""
+}
+
+/// Native findings manifest text for a recovery tag, from either hive.
+pub fn findings_manifest_for_tag(tag: str) -> str needs { WinRegSys } {
+    let sub = "Software\\Bleed\\Recovery\\${tag}"
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if read_reg_str(hive, sub, "FindingsReport") is .Some(text) { return text }
+    }
+    ""
+}
+
+/// Native trace manifest text for a recovery tag, from either hive.
+pub fn trace_manifest_for_tag(tag: str) -> str needs { WinRegSys } {
+    let sub = "Software\\Bleed\\Recovery\\${tag}"
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if read_reg_str(hive, sub, "TraceReport") is .Some(text) { return text }
+    }
+    ""
+}
+
+/// Poll a launched removal until registration disappears or the bounded cap expires.
+fn wait_removal(a: AppEntry, code: str, msi: bool) -> str needs { WinNativeSys } {
+    // Vendor launchers (NSIS, MSI) often exit while a child installer still
+    // works, so keep polling removed() until the budget runs out instead of
+    // trusting the launcher handle alone.
+    loop (polls: u64 = 0) {
+        if WinNativeSys.removed(wide(a.source), wide(code)) == 1 {
+            let _ = WinNativeSys.vendor_state(1)
+            return "removed"
+        }
+        if polls + 1 >= BATCH_MAX_POLLS { break }
+        if msi {
+            let rc = WinNativeSys.wait_msi(100u32)
+            if rc == 2 {
+                let _ = WinNativeSys.vendor_state(1)
+                return "needs restart"
+            }
+            if rc < 0 {
+                let _ = WinNativeSys.vendor_state(1)
+                return "failed"
+            }
+            if rc == 0 { WinNativeSys.sleep_ms(100u32) }
+        } else {
+            let rc = WinNativeSys.wait_vendor(100u32)
+            if rc == 2 {
+                let _ = WinNativeSys.vendor_state(1)
+                return "needs restart"
+            }
+            if rc == 0 || rc == 1 { WinNativeSys.sleep_ms(100u32) }
+        }
+        continue(polls + 1)
+    }
+    let _ = WinNativeSys.vendor_state(1)
+    if WinNativeSys.removed(wide(a.source), wide(code)) == 1 { "removed" } else { "still registered" }
+}
+
+/// Tag for a batch trace clean: the quarantine recovery tag when one
+/// exists, else the shared ephemeral bleed-clean tag (deleted at exit by
+/// the native cleaner on full success, or explicitly after harvest).
+pub fn batch_clean_tag(tag: str) -> str {
+    if tag.len() > 0u64 { tag.clone() } else { "bleed-clean" }
+}
+
+/// Clean checked traces left after a successful standard removal.
+/// Returns "" when there is nothing checked, a success detail, or failure detail.
+fn clean_standard_traces(traced: i32, report: str) -> str needs { WinNativeSys, WinRegSys } {
+    let checked = filter_checked_trace(report)
+    if checked.len() == 0u64 {
+        // Law 9: a stale bleed-clean root from a prior partial run must
+        // not survive between operations even when nothing is checked.
+        let _ = WinNativeSys.delete_recovery_tag(wide("bleed-clean"))
+        return ""
+    }
+    let cleaned = WinNativeSys.clean_trace(wide(checked), wide("bleed-clean"), 1)
+    if cleaned < 0i32 {
+        let _ = WinNativeSys.delete_recovery_tag(wide("bleed-clean"))
+        return "trace cleanup failed (${cleaned})"
+    }
+    // Harvest whenever a clean ran (cleaned>=0): rc==0 covers both
+    // all-pre-gone (native clears TraceReport, no failures) and
+    // all-failed (native writes the manifest with failed entries).
+    // Gating on cleaned>0 misreads all-fail as a clean success.
+    // The shared tag root is deleted after harvest on every path
+    // (Law 9), including partial failure.
+    let manifest = trace_manifest_for_tag("bleed-clean")
+    let detail = failure_detail(manifest)
+    let _ = WinNativeSys.delete_recovery_tag(wide("bleed-clean"))
+    if detail.len() > 0u64 { return detail }
+    format_trace_detail_trunc(traced, Option.Some(cleaned), trace_truncated_count(report))
+}
+
+fn standard_removed_line(a: AppEntry, traced: i32, report: str) -> str needs { WinNativeSys, WinRegSys } {
+    let detail = clean_standard_traces(traced, report)
+    if detail.len() == 0u64 { return batch_report_line(a.name, "removed", "") }
+    if detail.contains("failed") { return batch_report_line(a.name, "partial", detail) }
+    batch_report_line(a.name, "removed", detail)
+}
+
+fn run_standard(a: AppEntry, code: str, silent: bool) -> str needs { WinNativeSys, WinRegSys } {
+    if WinNativeSys.removed(wide(a.source), wide(code)) == 1 {
+        return batch_report_line(a.name, "removed", "")
+    }
+    if a.source.starts_with("Store\\") {
+        if a.store_machine_only {
+            return batch_report_line(a.name, "failed", "provisioned for all users, not installed for this user")
+        }
+        let pkg = a.source[6..].clone()
+        // CLI has no UI thread to freeze: the synchronous removal stays.
+        let rc = WinNativeSys.store_remove(wide(pkg), 1)
+        if rc == 1 {
+            return batch_report_line(a.name, "removed", "Store package")
+        }
+        if rc == 2 && WinNativeSys.store_remove(wide(pkg), 0) == -3 {
+            return batch_report_line(a.name, "removed", "Store package")
+        }
+        return batch_report_line(a.name, "failed", "Store removal")
+    }
+    if a.msi {
+        let product = batch_verified_product(a)
+        if product.len() == 0 {
+            return batch_report_line(a.name, "refused", "unverified MSI product")
+        }
+        let (traced, report) = call_trace_report(a.clone())
+        let rc = WinNativeSys.msi(0, wide(product), wide(a.name), 1)
+        if rc == 3 {
+            let status = wait_removal(a, code, true)
+            if status == "removed" { return standard_removed_line(a.clone(), traced, report) }
+            return batch_report_line(a.name, status, "")
+        }
+        return batch_report_line(a.name, "refused", "Windows Installer failed to start")
+    }
+    // --silent prefers the registered QuietUninstallString (native
+    // bleed_uninstall_quiet); without it the historical heuristic runs.
+    let ready = if silent {
+        WinNativeSys.uninstall_quiet(0, wide(a.source), wide(a.name), wide(a.uninstall_string), 0)
+    } else {
+        WinNativeSys.uninstall_silent(0, wide(a.source), wide(a.name), wide(a.uninstall_string), 0)
+    }
+    if ready == -21 { return batch_report_line(a.name, "refused", "no uninstall command registered") }
+    if ready == -22 { return batch_report_line(a.name, "refused", "unsupported command or missing uninstaller") }
+    if ready != 1 { return batch_report_line(a.name, "refused", "no verified uninstall command") }
+    // Capture the footprint before the vendor uninstaller runs (mode parity).
+    let (traced, report) = call_trace_report(a.clone())
+    let rc = if silent {
+        WinNativeSys.uninstall_quiet(0, wide(a.source), wide(a.name), wide(a.uninstall_string), 1)
+    } else {
+        WinNativeSys.uninstall_silent(0, wide(a.source), wide(a.name), wide(a.uninstall_string), 1)
+    }
+    if rc == 1 || rc == 3 {
+        let status = wait_removal(a, code, rc == 3)
+        if status == "removed" { return standard_removed_line(a.clone(), traced, report) }
+        return batch_report_line(a.name, status, "")
+    }
+    if WinNativeSys.removed(wide(a.source), wide(code)) == 1 {
+        return standard_removed_line(a.clone(), traced, report)
+    }
+    if rc == 0 { return batch_report_line(a.name, "refused", "Windows could not start the uninstaller") }
+    if rc == -1 { return batch_report_line(a.name, "refused", "uninstall cancelled") }
+    if rc == -4 { return batch_report_line(a.name, "refused", "elevation required") }
+    batch_report_line(a.name, "failed", "")
+}
+
+/// Collect the checked trace report from the native layer using captured app metadata.
+fn call_trace_report(a: AppEntry) -> (i32, str) needs { WinNativeSys } {
+    let buf: Vec<u16> = []
+    let i: u64 = 0
+    while i < BATCH_TRACE_CAP.to_u64() { buf.push(0u16); i = i + 1 }
+    let name = wide(a.name.trim())
+    let publisher = wide(a.publisher.trim())
+    let install_dir = wide(resolved_install_dir(a.clone()).trim())
+    let src = wide(a.source.trim())
+    let n = WinNativeSys.trace_report(name, publisher, install_dir, src, mut buf, BATCH_TRACE_CAP)
+    if n <= 0 { return (n, "") }
+    (n, utf16_to_str(buf.view_of()))
+}
+
+fn run_force(a: AppEntry, code: str, dry_run: bool) -> str needs { WinNativeSys, WinRegSys } {
+    if WinNativeSys.removed(wide(a.source), wide(code)) == 1 {
+        // Retry after a quarantine whose registration is already gone: a
+        // stranded quarantine folder must still be cleaned and purged
+        // instead of reporting removed over the leftovers.
+        let tag = batch_recovery_tag(a.clone())
+        let (traced, report) = call_trace_report(a.clone())
+        let checked = filter_checked_trace(report)
+        if dry_run {
+            let remains = if tag.len() > 0u64 { "quarantine remains" } else { "removed" }
+            return batch_report_line(a.name, "removed", "${remains}; ${format_trace_detail_trunc(traced, Option.None, trace_truncated_count(report))}")
+        }
+        // Tagless retry: clean under the ephemeral bleed-clean tag and
+        // delete it after harvest (Law 9) instead of silently skipping.
+        let eff_tag = batch_clean_tag(tag.clone())
+        let cleaned = 0i32
+        if checked.len() > 0u64 { cleaned = WinNativeSys.clean_trace(wide(checked), wide(eff_tag.clone()), 1) }
+        // Harvest on cleaned>=0 (rc==0 all-fail writes a manifest);
+        // the tagless ephemeral root is deleted after harvest on
+        // every path, including cleaned==0 / nothing checked (Law 9).
+        let manifest = if cleaned >= 0i32 && checked.len() > 0u64 { trace_manifest_for_tag(eff_tag.clone()) } else { "" }
+        let (failed, _paths) = trace_failures(manifest.clone())
+        if tag.len() == 0u64 { let _ = WinNativeSys.delete_recovery_tag(wide(eff_tag.clone())) }
+        let purge_rc = if tag.len() > 0u64 { WinNativeSys.purge_tag(wide(tag.clone()), 1) } else { 1i32 }
+        let detail = format_trace_detail_trunc(traced, Option.Some(cleaned), trace_truncated_count(report))
+        let done_prefix = if tag.len() > 0u64 { "quarantined; recovery key saved; purged" } else { "removed; traces cleaned in-run" }
+        if purge_rc == 1 && failed == 0u64 && cleaned >= 0i32 {
+            return batch_report_line(a.name, "removed", "${done_prefix}; ${detail}")
+        }
+        if purge_rc != 1 {
+            return batch_report_line(a.name, "partial", "quarantined; recovery key saved; ${detail}; quarantine purge failed (${purge_rc})")
+        }
+        return batch_report_line(a.name, "partial", "${done_prefix}; ${detail}; ${failure_detail(manifest)}")
+    }
+    let ready = WinNativeSys.force_remove(0, wide(a.source), wide(a.name), wide(a.install_location), 0)
+    // -25/-27 still attempt on a real run: the native apply stops services
+    // in the folder, then rechecks; plain processes refuse. -11 (no folder
+    // resolved) also attempts: service/process folder fallbacks run only on
+    // apply=1, so apps like Everything (blank InstallLocation everywhere)
+    // resolve their folder only there.
+    if ready != 1 && (dry_run || (ready != -27 && ready != -25 && ready != -11)) { return batch_report_line(a.name, "refused", force_reason(ready)) }
+    // Capture the footprint before quarantine deletes the ARP key.
+    let (traced, report) = call_trace_report(a.clone())
+    let rc = WinNativeSys.force_remove(0, wide(a.source), wide(a.name), wide(a.install_location), 1)
+    if rc != 1 {
+        return batch_report_line(a.name, "failed", force_reason(rc))
+    }
+    if WinNativeSys.removed(wide(a.source), wide(code)) != 1 {
+        return batch_report_line(a.name, "partial", "folder quarantined but registration remains; ${force_reason(-3)}")
+    }
+    let checked = filter_checked_trace(report)
+    if dry_run {
+        return batch_report_line(a.name, "removed", "quarantined; recovery key saved; ${format_trace_detail_trunc(traced, Option.None, trace_truncated_count(report))}")
+    }
+    let tag = batch_recovery_tag(a.clone())
+    // Tagless batch trace-clean (Law 9 / brutal decision 3): with no
+    // quarantine tag, clean checked traces in-run under the ephemeral
+    // bleed-clean manifest and delete that tag root after harvest.
+    let eff_tag = batch_clean_tag(tag.clone())
+    let cleaned = 0i32
+    if checked.len() > 0u64 { cleaned = WinNativeSys.clean_trace(wide(checked), wide(eff_tag.clone()), 1) }
+    // Harvest on cleaned>=0 (rc==0 all-fail writes a manifest); the
+    // tagless ephemeral root is deleted after harvest on every path,
+    // including cleaned==0 / nothing checked (Law 9).
+    let manifest = if cleaned >= 0i32 && checked.len() > 0u64 { trace_manifest_for_tag(eff_tag.clone()) } else { "" }
+    let (failed, _paths) = trace_failures(manifest.clone())
+    if tag.len() == 0u64 { let _ = WinNativeSys.delete_recovery_tag(wide(eff_tag.clone())) }
+    let purge_rc = if tag.len() > 0u64 { WinNativeSys.purge_tag(wide(tag.clone()), 1) } else { 1i32 }
+    let detail = format_trace_detail_trunc(traced, Option.Some(cleaned), trace_truncated_count(report))
+    let done_prefix = if tag.len() > 0u64 { "quarantined; recovery key saved; purged" } else { "quarantined; traces cleaned in-run" }
+    if failed == 0u64 && purge_rc == 1 && cleaned >= 0i32 {
+        return batch_report_line(a.name, "removed", "${done_prefix}; ${detail}")
+    }
+    if purge_rc != 1 {
+        return batch_report_line(a.name, "partial", "quarantined; recovery key saved; ${detail}; quarantine purge failed (${purge_rc})")
+    }
+    batch_report_line(a.name, "partial", "${done_prefix}; ${detail}; ${failure_detail(manifest)}")
+}
+
+/// Execute verified removals sequentially; returns the report text and
+/// whether every line succeeded (removed / needs restart) for exit mapping.
+pub fn run_batch_ex(targets: Vec<AppEntry>, force: bool, dry_run: bool, silent: bool) -> (str, bool) needs { WinNativeSys, WinRegSys } {
+    let _ = WinNativeSys.vendor_state(1)
+    let lines: Vec<str> = []
+    for a in targets {
+        let code = batch_product_code(a)
+        let line = if force { run_force(a.clone(), code, dry_run) } else { run_standard(a.clone(), code, silent) }
+        lines.push(line)
+    }
+    (format_batch_report(lines.clone()), batch_lines_ok(lines))
+}
+
+/// Execute verified removals sequentially and return one report line per app.
+pub fn run_batch(targets: Vec<AppEntry>, force: bool, dry_run: bool) -> str needs { WinNativeSys, WinRegSys } {
+    let (out, _ok) = run_batch_ex(targets, force, dry_run, false)
+    out
+}
+
+priv fn sample_batch_app(name: str, msi: bool, source: str) -> AppEntry {
+    AppEntry {
+        name: name.clone(),
+        publisher: "Example Co",
+        version: "1.0",
+        install_location: "",
+        display_icon: "",
+        uninstall_string: "",
+        quiet_uninstall: "",
+        msi: msi,
+        source: source.clone(),
+        size_bytes: 0,
+        install_date: "",
+    }
+}
+
+test "resolve batch exact case-insensitive matches" {
+    let apps: Vec<AppEntry> = [
+        sample_batch_app("Foo App", false, "HKLM\\one"),
+        sample_batch_app("Bar Tool", false, "HKLM\\two"),
+    ]
+    let targets: Vec<str> = ["foo app", "BAR TOOL"]
+    let (found, missing) = resolve_batch(targets, apps)
+    assert found.len() == 2
+    assert found[0].name == "Foo App"
+    assert found[1].name == "Bar Tool"
+    assert missing.len() == 0
+}
+
+test "resolve batch rejects duplicate requests" {
+    let apps: Vec<AppEntry> = [sample_batch_app("Foo App", false, "HKLM\\one")]
+    let targets: Vec<str> = ["Foo App", "foo app"]
+    let (found, missing) = resolve_batch(targets, apps)
+    assert found.len() == 1
+    assert missing.len() == 1
+    assert missing[0].contains("duplicate target")
+}
+
+test "resolve batch reports missing and ambiguous names" {
+    let apps: Vec<AppEntry> = [
+        sample_batch_app("Dup", false, "HKLM\\one"),
+        sample_batch_app("DUP", false, "HKCU\\two"),
+    ]
+    let targets: Vec<str> = ["Not Installed", "dup"]
+    let (found, missing) = resolve_batch(targets, apps)
+    assert found.len() == 0
+    assert missing.len() == 2
+    assert missing[0] == "Not Installed"
+    assert missing[1].contains("ambiguous")
+}
+
+test "batch clean tag falls back to ephemeral bleed-clean" {
+    assert batch_clean_tag("{12345678-1234-1234-1234-1234567890AB}") == "{12345678-1234-1234-1234-1234567890AB}"
+    assert batch_clean_tag("") == "bleed-clean"
+}
+
+test "batch report formatting" {
+    assert batch_report_line("Foo", "removed", "") == "Foo: removed"
+    assert batch_report_line("Foo", "still registered", "") == "Foo: still registered"
+    assert batch_report_line("Foo", "failed", "") == "Foo: failed"
+    assert batch_report_line("Foo", "needs restart", "") == "Foo: needs restart"
+    assert batch_report_line("Foo", "refused", "requires GUI window") == "Foo: refused (requires GUI window)"
+    let lines: Vec<str> = ["Foo: removed", "Bar: refused (requires GUI window)"]
+    assert format_batch_report(lines) == "Foo: removed\nBar: refused (requires GUI window)\n"
+}
+
+test "batch product code and force reason" {
+    let guid = "{12345678-1234-1234-1234-1234567890AB}"
+    let a = sample_batch_app("Msi App", true, "MSI\\${guid}")
+    assert batch_product_code(a) == guid
+    let b = sample_batch_app("Msi App", false, "MSI\\${guid}")
+    assert batch_product_code(b) == ""
+    assert force_reason(1).contains("force eligible")
+    assert force_reason(0) == "force not eligible"
+    assert force_reason(-10).contains("MSI")
+}
+
+test "force reason -10 no longer refuses MSI categorically" {
+    assert force_reason(-10).contains("MSI")
+    assert !force_reason(-10).contains("not eligible")
+}
+
+test "trace line confidence parsing" {
+    assert batch_trace_line_conf("1\t2\tC:\\Programs\\App\\a.lnk\tDesktop") == 2i64
+    assert batch_trace_line_conf("2\t1\tHKCU\\Software\\App\tvalue") == 1i64
+    assert batch_trace_line_conf("5\t0\tC:\\Temp\\maybe\tuncertain") == 0i64
+    assert batch_trace_line_conf("1\t2\tC:\\a.lnk") == -1i64
+    assert batch_trace_line_conf("1\tx\tC:\\a.lnk\tDesktop") == -1i64
+    assert batch_trace_line_conf("1\t3\tC:\\a.lnk\tDesktop") == -1i64
+    assert batch_trace_line_conf("0\t2\tC:\\a.lnk\tDesktop") == -1i64
+    assert batch_trace_line_conf("8\t2\tC:\\a.lnk\tDesktop") == -1i64
+    assert batch_trace_line_conf("1\t2\t\tDesktop") == -1i64
+    assert batch_trace_line_conf("") == -1i64
+}
+
+test "trace line filtering keeps conf>=1" {
+    let report: str = "1\t2\tC:\\ProgramData\\Microsoft\\Windows\\Start Menu\\App.lnk\towned\n"
+    report.push("2\t1\tHKCU\\Software\\App\tlikely\n")
+    report.push("5\t0\tC:\\Users\\x\\AppData\\Temp\\maybe\tuncertain\n")
+    report.push("6\t2\tC:\\Programs\\App\\cache.dat\towned\n")
+    report.push("9\t2\tC:\\bad.lnk\tinvalid kind\n")
+    report.push("garbage\n")
+    report.push("\n")
+    let expected: str = "1\t2\tC:\\ProgramData\\Microsoft\\Windows\\Start Menu\\App.lnk\towned\n"
+    expected.push("2\t1\tHKCU\\Software\\App\tlikely\n")
+    expected.push("6\t2\tC:\\Programs\\App\\cache.dat\towned\n")
+    assert filter_checked_trace(report) == expected
+    assert filter_checked_trace("") == ""
+    assert filter_checked_trace("1\t2\tC:\\App\\a.lnk\t\n") == "1\t2\tC:\\App\\a.lnk\t\n"
+    assert filter_checked_trace("1\t2\tC:\\App\\a.lnk\t\r\n") == "1\t2\tC:\\App\\a.lnk\t\n"
+    // Bleed's own recovery artifacts are never a batch target's leftover.
+    assert filter_checked_trace("2\t2\tHKCU\\SOFTWARE\\Bleed\\Recovery\\bleed-clean\\Trace\tmanifest\n") == ""
+    assert filter_checked_trace("2\t2\tHKLM\\Software\\Bleed\\Recovery\\x\tmanifest\n1\t2\tC:\\App\\a.lnk\towned\n") == "1\t2\tC:\\App\\a.lnk\towned\n"
+}
+
+test "findings manifest failures parse KIND PATH DISP ERR lines" {
+    let report: str = "5\tC:\\App\\folder\tremoved\t0\n"
+    report.push("2\tHKCU\\Software\\App\tfailed\t5\n")
+    report.push("garbage\n")
+    let (failed, paths) = findings_failures(report)
+    assert failed == 1u64
+    assert paths == ["HKCU\\Software\\App"]
+    let (empty_failed, _empty_paths) = findings_failures("")
+    assert empty_failed == 0u64
+    // C2 reason helper: ERR is cols[3]; unmapped codes skipped (C1 semantics).
+    assert findings_failure_reason(report) == "access denied"
+    assert findings_failure_reason("5\tC:\\a\tfailed\t999\n2\tHKCU\\X\tfailed\t32\n") == "file in use"
+    assert findings_failure_reason("5\tC:\\a\tfailed\t145\n") == "folder not empty"
+    assert findings_failure_reason("5\tC:\\a\tfailed\t999\n") == ""
+    assert findings_failure_reason("") == ""
+    assert findings_failure_reason("5\tC:\\a\tremoved\t0\n") == ""
+}
+
+test "trace report detail formatting" {
+    assert format_trace_detail(5, Option.Some(4)) == "traced=5 cleaned=4"
+    assert format_trace_detail(2, Option.Some(0)) == "traced=2 cleaned=0"
+    assert format_trace_detail(3, Option.None) == "traced=3"
+    assert batch_report_line("Foo", "removed", "quarantined; recovery key saved; traced=5 cleaned=4") ==
+        "Foo: removed (quarantined; recovery key saved; traced=5 cleaned=4)"
+    assert batch_report_line("Foo", "removed", "quarantined; recovery key saved; traced=3") ==
+        "Foo: removed (quarantined; recovery key saved; traced=3)"
+}
+
+test "truncation marker count and detail suffix" {
+    let report: str = "6\t2\tC:\\App\\a.txt\towned\n"
+    report.push("6\t2\tC:\\App\\b.txt\towned\n")
+    report.push("0\t0\ttruncated\ttruncated dropped=17\n")
+    assert trace_truncated_count(report) == 17u64
+    assert trace_truncated_count("6\t2\tC:\\App\\a.txt\towned\n") == 0u64
+    assert trace_truncated_count("") == 0u64
+    assert batch_trace_line_conf("0\t0\ttruncated\ttruncated dropped=17") == -1i64
+    assert !filter_checked_trace(report).contains("truncated")
+    assert format_trace_detail_trunc(66, Option.None, 2u64) == "traced=66 truncated dropped=2"
+    assert format_trace_detail_trunc(5, Option.Some(4), 0u64) == "traced=5 cleaned=4"
+}
+
+test "force reason -3 stranded quarantine" {
+    assert force_reason(-3).contains("registration remains")
+    assert force_reason(-3).contains("recovery")
+}
+
+test "batch line ok classification" {
+    assert batch_line_ok("Foo: removed (quarantined; recovery key saved; traced=5 cleaned=5)")
+    assert batch_line_ok("Foo: removed")
+    assert batch_line_ok("Foo: needs restart")
+    assert !batch_line_ok("Foo: partial (quarantine remains)")
+    assert !batch_line_ok("Foo: failed (could not move the installation folder)")
+    assert !batch_line_ok("Foo: refused (background process running from this folder)")
+    assert !batch_line_ok("Foo: still registered")
+}
+
+test "batch lines aggregate ok" {
+    assert batch_lines_ok(["Foo: removed", "Bar: needs restart"])
+    assert !batch_lines_ok(["Foo: removed", "Bar: failed (x)"])
+    assert batch_lines_ok([])
+}
+
+test "trace failures parsing" {
+    let report: str = "1\t2\tC:\\a.lnk\trecycled\t0\n"
+    report.push("6\t2\tC:\\b.dat\tfailed\t5\n")
+    report.push("2\t1\tHKCU\\Software\\App\tdeleted\t0\n")
+    report.push("5\t2\tC:\\c\tfailed\t32\n")
+    report.push("garbage\n")
+    let (failed, paths) = trace_failures(report)
+    assert failed == 2u64
+    assert paths.len() == 2
+    assert paths[0] == "C:\\b.dat"
+    assert paths[1] == "C:\\c"
+    assert trace_failures_need_admin(report)
+    assert trace_failure_reason(report) == "access denied"
+    assert trace_failure_reason("5\t1\tC:\\WinRAR\tfailed\t145\n") == "folder not empty"
+    assert trace_failure_reason("6\t2\tC:\\c.dat\tfailed\t32\n") == "file in use"
+    // C1: an unmapped first failure must not mask a later mapped reason.
+    assert trace_failure_reason("1\t2\tC:\\x\tfailed\t999\n6\t2\tC:\\y\tfailed\t5\n") == "access denied"
+    assert trace_failure_reason("1\t2\tC:\\x\tfailed\t999\n5\t2\tC:\\y\tfailed\t145\n") == "folder not empty"
+    assert trace_failure_reason("1\t2\tC:\\x\tfailed\t999\n") == ""
+    assert trace_failure_reason("") == ""
+    assert !trace_failures_need_admin("1\t2\tC:\\a.lnk\trecycled\t0\n")
+    let (none_failed, p2) = trace_failures("")
+    assert none_failed == 0u64 && p2.len() == 0
+}
+
+test "locked folder endgame reasons stay honest (Defect A)" {
+    // Empty shell left alone: the folder row fails with the real lock
+    // error (32), never the old bare-RemoveDirectory 145, so the reason
+    // reads "file in use" and no administrator hint is claimed.
+    let shell: str = "5\t2\tC:\\Program Files\\WinRAR\tfailed\t32\n"
+    assert trace_failure_reason(shell) == "file in use"
+    assert !trace_failures_need_admin(shell)
+    let shell_detail = failure_detail(shell)
+    assert shell_detail.contains("file in use")
+    assert !shell_detail.contains("folder not empty")
+    assert findings_failure_reason("5\tC:\\Program Files\\WinRAR\tfailed\t32\n") == "file in use"
+    // Preflight abort (contents genuinely remain) still reads 145.
+    assert trace_failure_reason("5\t2\tC:\\App\tfailed\t145\n") == "folder not empty"
+    assert findings_failure_reason("5\tC:\\App\tfailed\t145\n") == "folder not empty"
+    // Child access-denied under a folder surfaces 5, not 145.
+    assert trace_failure_reason("6\t2\tC:\\App\\RarExt.dll.0.tmp\tfailed\t5\n") == "access denied"
+    assert trace_failure_reason("6\t2\tC:\\App\\RarExt.dll.0.tmp\tfailed\t32\n") == "file in use"
+}
+
+test "all-failed trace manifest reads as failure detail not empty" {
+    // Native rc==0 all-fail shape: every manifest line is failed.
+    // Harvesting this (cleaned>=0) must produce failed=N detail so
+    // the batch line becomes partial, never a clean removed.
+    let manifest: str = "2\t1\tHKLM\\Software\\App\tfailed\t5\n"
+    manifest.push("6\t2\tC:\\App\\cache.dat\tfailed\t5\n")
+    let (failed, paths) = trace_failures(manifest.clone())
+    assert failed == 2u64 && paths.len() == 2
+    let detail = failure_detail(manifest)
+    assert detail.starts_with("failed=2")
+    assert detail.contains("access denied")
+    assert failure_detail("") == ""
+    // Unmapped first failure + mapped second: detail names the mapped reason.
+    let mixed: str = "2\t1\tHKLM\\Software\\App\tfailed\t999\n"
+    mixed.push("6\t2\tC:\\App\\cache.dat\tfailed\t32\n")
+    let mixed_detail = failure_detail(mixed)
+    assert mixed_detail.starts_with("failed=2")
+    assert mixed_detail.contains("file in use")
+}

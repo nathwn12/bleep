@@ -1,0 +1,34 @@
+[
+  {
+    "id": "community.example.vlc-cache",
+    "display": "VLC media player — thumbnail and HTTP cache",
+    "match_name": "VLC media player",
+    "risk": "safe",
+    "paths": [
+      "%APPDATA%\\vlc\\cache"
+    ],
+    "registry_keys": []
+  },
+  {
+    "id": "community.example.discord-cache",
+    "display": "Discord — Electron caches (rebuilds on next launch)",
+    "match_name": "Discord",
+    "risk": "safe",
+    "paths": [
+      "%APPDATA%\\discord\\Cache",
+      "%APPDATA%\\discord\\Code Cache",
+      "%APPDATA%\\discord\\GPUCache"
+    ],
+    "registry_keys": []
+  },
+  {
+    "id": "community.example.notepadpp-backup",
+    "display": "Notepad++ — session backups (moderate: removes recovery copies)",
+    "match_name": "Notepad++",
+    "risk": "moderate",
+    "paths": [
+      "%APPDATA%\\Notepad++\\backup"
+    ],
+    "registry_keys": []
+  }
+]

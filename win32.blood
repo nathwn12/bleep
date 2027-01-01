@@ -1,0 +1,288 @@
+namespace bleed
+
+pub const HKEY_CLASSES_ROOT: u64 = 0x80000000
+pub const HKEY_CURRENT_USER: u64 = 0x80000001
+pub const HKEY_LOCAL_MACHINE: u64 = 0x80000002
+pub const HKEY_USERS: u64 = 0x80000003
+pub const HKEY_CURRENT_CONFIG: u64 = 0x80000005
+
+pub const KEY_READ: u32 = 0x20019
+pub const KEY_WOW64_64KEY: u32 = 0x00100
+pub const KEY_WOW64_32KEY: u32 = 0x00200
+
+pub const REG_SZ: u32 = 1
+pub const REG_EXPAND_SZ: u32 = 2
+pub const REG_BINARY: u32 = 3
+pub const REG_DWORD: u32 = 4
+pub const REG_MULTI_SZ: u32 = 7
+
+pub const ERROR_SUCCESS: i32 = 0
+pub const ERROR_NO_MORE_ITEMS: u32 = 259
+pub const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFFFFFF
+pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10
+pub const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2
+pub const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4
+pub const FILE_ATTRIBUTE_READONLY: u32 = 0x1
+pub const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100
+
+/// Win32 C ABI bindings. Compiled only for Windows targets.
+@target(os: "windows")
+pub shareable extern service WinRegSys {
+    fn reg_open_key_ex_w(key: u64, @ptr subkey: [u16], options: u32, access: u32, mut out: u64) -> i32 = "RegOpenKeyExW"
+    fn reg_enum_key_ex_w(key: u64, index: u32, @ptr mut name: [u16], mut cch_name: u32, reserved: u64, class: u64, cch_class: u64, mut last_write: u64) -> i32 = "RegEnumKeyExW"
+    fn reg_query_value_ex_w(key: u64, @ptr value: [u16], reserved: u64, mut kind: u32, @ptr mut data: [u16], mut size: u32) -> i32 = "RegQueryValueExW"
+    fn reg_close_key(key: u64) -> i32 = "RegCloseKey"
+    fn get_last_error() -> u32 = "GetLastError"
+    fn get_environment_variable_w(@ptr name: [u16], @ptr mut out: [u16], size: u32) -> u32 = "GetEnvironmentVariableW"
+    fn expand_environment_strings_w(@ptr src: [u16], @ptr mut out: [u16], size: u32) -> u32 = "ExpandEnvironmentStringsW"
+    fn path_file_exists_w(@ptr path: [u16]) -> i32 = "PathFileExistsW"
+    fn get_file_attributes_w(@ptr path: [u16]) -> u32 = "GetFileAttributesW"
+    fn sh_get_value_w(key: u64, @ptr subkey: [u16], @ptr value: [u16], mut kind: u32, @ptr mut data: [u16], mut size: u32) -> i32 = "SHGetValueW"
+    fn msi_enum_products_w(index: u32, @ptr mut product: [u16]) -> u32 = "MsiEnumProductsW"
+    fn msi_get_product_info_w(@ptr product: [u16], @ptr property: [u16], @ptr mut out: [u16], mut cch: u32) -> u32 = "MsiGetProductInfoW"
+    fn lstrlen_w(@ptr s: [u16]) -> std.ffi.CSize = "lstrlenW"
+    // Auto-scale inputs are declared here (not on WinNativeSys) because every
+    // scan path already requires this shareable service; implementations are
+    // bleed_logical_processors / bleed_total_phys_mb in cleanup.c.
+    fn logical_processors() -> u32 = "bleed_logical_processors"
+    fn total_phys_mb() -> u64 = "bleed_total_phys_mb"
+}
+
+pub fn wide(s: str) -> Vec<u16> {
+    std.sys.utf8_to_utf16_nul(s)
+}
+
+/// Decode a NUL-terminated UTF-16 buffer into an owned str.
+pub fn utf16_to_str(units: [u16]) -> str {
+    let chars: Vec<u16> = []
+    let n = units.len()
+    let i: u64 = 0
+    while i < n {
+        let u = units[i]
+        if u == 0 { break }
+        chars.push(u)
+        i = i + 1
+    }
+    match try std.sys.utf16_to_utf8(chars) {
+        .Ok(s) => s,
+        .Err(std.sys.Utf16Invalid { .. }) => "",
+    }
+}
+
+fn w32_open_key(key: u64, subkey: str) -> Option<u64> needs { WinRegSys } {
+    if !std.os.windows() { return Option.None }
+    let sk = wide(subkey)
+    let handle: u64 = 0
+    let rc = WinRegSys.reg_open_key_ex_w(key, sk, 0, KEY_READ | KEY_WOW64_64KEY, mut handle)
+    if rc != ERROR_SUCCESS || handle == 0 { return Option.None }
+    Option.Some(handle)
+}
+
+pub fn reg_key_exists(root: u64, subkey: str) -> bool needs { WinRegSys } {
+    let h = w32_open_key(root, subkey)
+    if h is .Some(handle) {
+        let _ = WinRegSys.reg_close_key(handle)
+        return true
+    }
+    false
+}
+
+pub fn list_reg_keys(root: u64, subkey: str) -> Vec<str> needs { WinRegSys } {
+    list_reg_keys_capped(root, subkey, 4096)
+}
+
+pub fn list_reg_keys_capped(root: u64, subkey: str, max: u64) -> Vec<str> needs { WinRegSys } {
+    let keys: Vec<str> = []
+    if max == 0 { return keys }
+    let h = w32_open_key(root, subkey)
+    if h is .None { return keys }
+    let handle = h.unwrap_or(0)
+    loop (index: u32 = 0) {
+        let buf: Vec<u16> = []
+        let k: u64 = 0
+        while k < 256 { buf.push(0); k = k + 1 }
+        let cch: u32 = 256
+        let ft: u64 = 0
+        let rc = WinRegSys.reg_enum_key_ex_w(handle, index, mut buf, mut cch, 0, 0, 0, mut ft)
+        if rc != ERROR_SUCCESS { break }
+        let name = utf16_to_str(buf.view_of())
+        if name.len() > 0 && name != "." && name != ".." { keys.push(name) }
+        if keys.len() >= max || index + 1 > 4096 { break }
+        continue(index + 1)
+    }
+    let _ = WinRegSys.reg_close_key(handle)
+    keys
+}
+
+pub fn read_reg_str(root: u64, subkey: str, value: str) -> Option<str> needs { WinRegSys } {
+    let h = w32_open_key(root, subkey)
+    if h is .None { return Option.None }
+    let handle = h.unwrap_or(0)
+    let val = wide(value)
+    let buf: Vec<u16> = Vec.filled(4096, 0u16)
+    let kind: u32 = 0
+    let sz: u32 = 8192
+    let rc = WinRegSys.reg_query_value_ex_w(handle, val, 0, mut kind, mut buf, mut sz)
+    let _ = WinRegSys.reg_close_key(handle)
+    if rc != ERROR_SUCCESS { return Option.None }
+    if kind != REG_SZ && kind != REG_EXPAND_SZ && kind != REG_MULTI_SZ { return Option.None }
+    let s = utf16_to_str(buf.view_of())
+    if s.len() == 0 { return Option.None }
+    Option.Some(s)
+}
+
+pub fn read_reg_u32(root: u64, subkey: str, value: str) -> Option<u32> needs { WinRegSys } {
+    let h = w32_open_key(root, subkey)
+    if h is .None { return Option.None }
+    let handle = h.unwrap_or(0)
+    let val = wide(value)
+    let buf: Vec<u16> = Vec.filled(16, 0u16)
+    let kind: u32 = 0
+    let sz: u32 = 32
+    let rc = WinRegSys.reg_query_value_ex_w(handle, val, 0, mut kind, mut buf, mut sz)
+    let _ = WinRegSys.reg_close_key(handle)
+    if rc != ERROR_SUCCESS || kind != REG_DWORD || sz < 4 { return Option.None }
+    let lo = buf[0].to_u32()
+    let hi = buf[1].to_u32()
+    Option.Some(lo | (hi << 16))
+}
+
+pub fn env_var(name: str) -> Option<str> needs { WinRegSys } {
+    if !std.os.windows() { return Option.None }
+    let n = wide(name)
+    let buf: Vec<u16> = Vec.filled(1024, 0u16)
+    let needed = WinRegSys.get_environment_variable_w(n, mut buf, 1024)
+    if needed == 0 || needed > 1024 { return Option.None }
+    let s = utf16_to_str(buf.view_of())
+    if s.len() == 0 { return Option.None }
+    Option.Some(s)
+}
+
+pub fn win_expand_env(path: str) -> str needs { WinRegSys } {
+    if !std.os.windows() { return path.clone() }
+    let src = wide(path)
+    let buf: Vec<u16> = Vec.filled(2048, 0u16)
+    let needed = WinRegSys.expand_environment_strings_w(src, mut buf, 2048)
+    if needed == 0 || needed > 2048 { return path.clone() }
+    let s = utf16_to_str(buf.view_of())
+    if s.len() == 0 { return path.clone() }
+    s
+}
+
+/// Attributes without the protection gate, for callers that already screened the path.
+pub fn path_attrs_raw(path: str) -> Option<u32> needs { WinRegSys } {
+    if !std.os.windows() { return Option.None }
+    let p = wide(path)
+    let attrs = WinRegSys.get_file_attributes_w(p)
+    if attrs == INVALID_FILE_ATTRIBUTES { return Option.None }
+    Option.Some(attrs)
+}
+
+pub fn path_attrs(path: str) -> Option<u32> needs { WinRegSys, std.sys.Env } {
+    if is_protected(path) { return Option.None }
+    path_attrs_raw(path)
+}
+
+/// Existence without the protection gate, for callers that already screened the path.
+pub fn path_exists_raw(path: str) -> bool needs { WinRegSys } {
+    if !std.os.windows() { return false }
+    let p = wide(path)
+    WinRegSys.path_file_exists_w(p) != 0
+}
+
+pub fn path_exists(path: str) -> bool needs { WinRegSys, std.sys.Env } {
+    if is_protected(path) { return false }
+    path_exists_raw(path)
+}
+
+pub fn msi_product_guids() -> Vec<str> needs { WinRegSys } {
+    let guids: Vec<str> = []
+    if !std.os.windows() { return guids }
+    loop (index: u32 = 0) {
+        let buf: Vec<u16> = []
+        let k: u64 = 0
+        while k < 40 { buf.push(0); k = k + 1 }
+        let rc = WinRegSys.msi_enum_products_w(index, mut buf)
+        if rc != 0 { break }
+        let g = utf16_to_str(buf.view_of())
+        if g.len() > 0 { guids.push(g) }
+        if index + 1 > 2048 { break }
+        continue(index + 1)
+    }
+    guids
+}
+
+/// Pure auto-scale derivation: workers = clamp(cores - 1, 1, 32) so the
+/// calling thread never oversubscribes; a 1-core host runs the identical
+/// sequential path. `override` (0 = auto) is the BLEED_WORKERS knob (1..32)
+/// used for forced-1 perf A/B proof.
+pub fn autoscale_workers_for(cores: u64, override: u64) -> u64 {
+    if override >= 1u64 && override <= 32u64 { return override }
+    if cores <= 1u64 { return 1 }
+    let w = cores - 1u64
+    if w > 32u64 { 32u64 } else { w }
+}
+
+/// Cache-entry bound from physical RAM: one entry per MB clamped to
+/// [1024, 262144], so small hosts keep a usable working set and huge hosts
+/// stay bounded. A missed bound only recomputes the same value, so scan
+/// outputs are identical at any bound.
+pub fn autoscale_bound_for(total_mb: u64) -> u64 {
+    if total_mb < 1024u64 { return 1024u64 }
+    if total_mb > 262144u64 { return 262144u64 }
+    total_mb
+}
+
+/// Work chunk from measured throughput: (items/sec of the first slice) times
+/// the target slice latency, clamped to [1, 1024]. Elapsed clamps to at
+/// least 1ms so a sub-ms probe yields the fast-path maximum, never zero.
+pub fn autoscale_chunk_for(first_items: u64, elapsed_ms: u64, target_ms: u64) -> u64 {
+    if first_items == 0u64 || target_ms == 0u64 { return 1u64 }
+    let ms = if elapsed_ms == 0u64 { 1u64 } else { elapsed_ms }
+    let chunk = first_items * target_ms / ms
+    if chunk == 0u64 { return 1u64 }
+    if chunk > 1024u64 { return 1024u64 }
+    chunk
+}
+
+/// BLEED_WORKERS override parse: decimal 1..32, anything else is 0 (auto).
+pub fn parse_workers_override(s: str) -> u64 {
+    let t = s.trim()
+    if t.len() == 0u64 || t.len() > 2u64 { return 0 }
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        let b = std.text.byte(t, i)
+        if b < 48u8 || b > 57u8 { return 0 }
+        n = n * 10u64 + (b - 48u8).to_u64()
+        i = i + 1u64
+    }
+    if n >= 1u64 && n <= 32u64 { n } else { 0 }
+}
+
+/// Auto worker count for this machine (GetSystemInfo logical processors).
+pub fn autoscale_workers() -> u64 needs { WinRegSys } {
+    let ov = parse_workers_override(env_var("BLEED_WORKERS").unwrap_or(""))
+    if ov > 0u64 { return ov }
+    if !std.os.windows() { return 1 }
+    autoscale_workers_for(WinRegSys.logical_processors().to_u64(), 0)
+}
+
+/// Auto cache-entry bound for this machine (GlobalMemoryStatusEx RAM).
+pub fn autoscale_cache_bound() -> u64 needs { WinRegSys } {
+    if !std.os.windows() { return 1024u64 }
+    autoscale_bound_for(WinRegSys.total_phys_mb())
+}
+
+pub fn msi_product_info(guid: str, property: str) -> Option<str> needs { WinRegSys } {
+    if !std.os.windows() { return Option.None }
+    let g = wide(guid)
+    let p = wide(property)
+    let buf: Vec<u16> = Vec.filled(1024, 0u16)
+    let cch: u32 = 1024
+    let rc = WinRegSys.msi_get_product_info_w(g, p, mut buf, mut cch)
+    if rc != 0 { return Option.None }
+    let s = utf16_to_str(buf.view_of())
+    if s.len() == 0 { return Option.None }
+    Option.Some(s)
+}

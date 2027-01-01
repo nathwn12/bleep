@@ -1,0 +1,469 @@
+namespace bleed
+
+const REPORT_MAX_APP_ROWS: u64 = 30
+const REPORT_MAX_PREVIEW_PER_KIND: u64 = 3
+
+/// Projection structs for stable JSON output (no ANSI, no enum derivations needed).
+@derive(std.Json)
+pub struct AppJson {
+    pub name: str,
+    pub publisher: str,
+    pub version: str,
+    pub install_location: str,
+    pub display_icon: str,
+    pub uninstall_string: str,
+    pub quiet_uninstall: str,
+    pub msi: bool,
+    pub source: str,
+    pub size_bytes: u64,
+    pub install_date: str,
+}
+
+@derive(std.Json)
+pub struct FindingJson {
+    pub name: str,
+    pub kind: str,
+    pub path: str,
+    pub evidence: str,
+    pub risk: str,
+}
+
+@derive(std.Json)
+pub struct ReportJson {
+    pub mode: str,
+    pub apps: Vec<AppJson>,
+    pub findings: Vec<FindingJson>,
+    pub elapsed_ms: u64,
+    pub surfaces: u64,
+    pub errors: Vec<str>,
+}
+
+fn all_kinds() -> Vec<FindingKind> {
+    [
+        FindingKind.App,
+        FindingKind.InstallDir,
+        FindingKind.Shortcut,
+        FindingKind.Registry,
+        FindingKind.File,
+        FindingKind.Service,
+        FindingKind.Task,
+        FindingKind.Msi,
+    ]
+}
+
+fn all_risks() -> Vec<Risk> {
+    [Risk.Safe, Risk.Moderate, Risk.Aggressive]
+}
+
+fn u(s: u64) -> str {
+    std.text.show(s)
+}
+
+/// Human-readable byte size (binary units, one decimal place above 1 KB).
+pub fn format_bytes(n: u64) -> str {
+    if n < 1024 { return "${u(n)} B" }
+    let kb = n / 1024
+    if kb < 1024 {
+        let tenths = (n * 10) / 1024
+        return "${tenths / 10}.${tenths % 10} KB"
+    }
+    let mb = kb / 1024
+    if mb < 1024 {
+        let tenths = (kb * 10) / 1024
+        return "${tenths / 10}.${tenths % 10} MB"
+    }
+    let tenths = (mb * 10) / 1024
+    "${tenths / 10}.${tenths % 10} GB"
+}
+
+/// Human-readable duration from millisecond counts.
+pub fn format_ms(ms: u64) -> str {
+    if ms < 1000 { return "${u(ms)} ms" }
+    let secs = ms / 1000
+    if secs < 60 {
+        return "${secs}.${(ms % 1000) / 100} s"
+    }
+    let mins = secs / 60
+    let rem = secs % 60
+    if mins < 60 { return "${mins}m ${rem}s" }
+    "${mins / 60}h ${mins % 60}m"
+}
+
+/// Clamp a string to `max_chars` grapheme clusters, ending with "…" when clipped.
+pub fn clip_tail(s: str, max_chars: u64) -> str {
+    let n = s.len()
+    let at: u64 = 0
+    let count: u64 = 0
+    let end: u64 = n
+    while at < n {
+        let next = std.text.next_grapheme(s, at)
+        if count >= max_chars { end = at; break }
+        at = next
+        count = count + 1
+    }
+    if end == n { s.clone() } else { "${s[0..end]}…" }
+}
+
+/// Remove `{GUID}` product codes from a string for use as a display label.
+fn strip_guid_tokens(s: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let brace = s.find_from("{", at) ?? s.len()
+        if brace >= s.len() {
+            out.push(s[at..])
+            break
+        }
+        out.push(s[at..brace])
+        let close = s.find_from("}", brace + 1) ?? s.len()
+        if close >= s.len() {
+            out.push("{")
+            at = brace + 1
+        } else {
+            at = close + 1
+        }
+    }
+    out.trim().clone()
+}
+
+/// Friendly label for a finding: never a bare MSI GUID, always clipped for table display.
+pub fn friendly_label(name: str, evidence: str) -> str {
+    let t = name.trim()
+    if t.len() > 0 && !is_guid_like(t) { return clip_tail(t, 64) }
+    let clean = strip_guid_tokens(evidence.trim())
+    if clean.len() > 0 { return clip_tail(clean, 64) }
+    "Uninstall entry"
+}
+
+pub fn count_by_risk(findings: Vec<Finding>, risk: Risk) -> u64 {
+    let count: u64 = 0
+    for f in findings {
+        if f.risk is Risk.Safe && risk is Risk.Safe { count = count + 1 }
+        else if f.risk is Risk.Moderate && risk is Risk.Moderate { count = count + 1 }
+        else if f.risk is Risk.Aggressive && risk is Risk.Aggressive { count = count + 1 }
+    }
+    count
+}
+
+pub fn count_by_kind(findings: Vec<Finding>, kind: FindingKind) -> u64 {
+    let count: u64 = 0
+    for f in findings {
+        if f.kind == kind { count = count + 1 }
+    }
+    count
+}
+
+pub fn total_size_bytes(apps: Vec<AppEntry>) -> u64 {
+    let total: u64 = 0
+    for a in apps { total = total + a.size_bytes }
+    total
+}
+
+/// Apps whose registry EstimatedSize is absent (size_bytes == 0): the
+/// installed total excludes them, so it is an estimate, not a measured sum.
+pub fn unknown_size_count(apps: Vec<AppEntry>) -> u64 {
+    let count: u64 = 0
+    for a in apps {
+        if a.size_bytes == 0 { count = count + 1 }
+    }
+    count
+}
+
+/// "(estimated; N apps report no size)" when any app lacks a size, else "".
+pub fn size_caveat(apps: Vec<AppEntry>) -> str {
+    let n = unknown_size_count(apps)
+    if n == 0 { "" } else { "(estimated; ${u(n)} apps report no size)" }
+}
+
+/// Crisp tiered terminal summary; pass color=false to strip all ANSI sequences.
+pub fn render_text(report: ScanReport, color: bool) -> str {
+    let out: str = ""
+    out.push(section("SUMMARY"))
+    out.push(line("mode", mode_name(report.mode)))
+    out.push(line("apps", u(report.apps.len())))
+    out.push(line("installed", format_bytes(total_size_bytes(report.apps))))
+    let caveat = size_caveat(report.apps)
+    if caveat.len() > 0 { out.push("  ${MUTED}${caveat}${RESET}\n") }
+    out.push(line("findings", u(report.findings.len())))
+    out.push(line("surfaces", u(report.surfaces)))
+    out.push(line("elapsed", format_ms(report.elapsed_ms)))
+    out.push(line("errors", u(report.errors.len())))
+
+    out.push(section("INSTALLED APPLICATIONS"))
+    if report.apps.is_empty() {
+        out.push("  ${MUTED}(none)${RESET}\n")
+    } else {
+        let shown: u64 = 0
+        for a in report.apps {
+            if shown >= REPORT_MAX_APP_ROWS { break }
+            shown = shown + 1
+            let meta = clip_tail("${a.publisher} ${a.version}".trim(), 36)
+            out.push("  ${CRIMSON}${clip_tail(a.name, 48)}${RESET} ${MUTED}${meta}${RESET}\n")
+            let details: str = ""
+            if a.size_bytes > 0 { details.push("  ${format_bytes(a.size_bytes)}") }
+            if a.install_date.len() > 0 { details.push("  ${a.install_date}") }
+            if details.len() > 0 { out.push("    ${DEEP}${details}${RESET}\n") }
+            if !a.install_location.is_empty() {
+                out.push("    ${MUTED}install: ${clip_tail(a.install_location, 96)}${RESET}\n")
+            }
+            if !a.uninstall_string.is_empty() {
+                out.push("    ${MUTED}uninstall: ${clip_tail(a.uninstall_string, 96)}${RESET}\n")
+            }
+            out.push("    ${MUTED}source: ${clip_tail(a.source, 96)}${RESET}\n")
+        }
+        if report.apps.len() > shown {
+            out.push("  ${MUTED}... ${u(report.apps.len() - shown)} more apps (use --json for full list)${RESET}\n")
+        }
+    }
+
+    out.push(section("FINDINGS BY KIND"))
+    if report.findings.is_empty() {
+        out.push("  ${MUTED}(none)${RESET}\n")
+    } else {
+        let risk_counts: str = ""
+        for r in all_risks() {
+            let c = count_by_risk(report.findings, r)
+            if c > 0 { risk_counts.push(" [${risk_name(r)}] ${u(c)}") }
+        }
+        out.push("  ${MUTED}by risk:${RESET}${risk_counts}\n")
+        let kind_counts: str = ""
+        for k in all_kinds() {
+            let c = count_by_kind(report.findings, k)
+            if c > 0 { kind_counts.push(" [${kind_name(k)}] ${u(c)}") }
+        }
+        out.push("  ${MUTED}by kind:${RESET}${kind_counts}\n")
+        for k in all_kinds() {
+            let group: Vec<Finding> = []
+            for f in report.findings {
+                if f.kind == k {
+                    group.push(Finding {
+                        name: f.name.clone(),
+                        kind: f.kind,
+                        path: f.path.clone(),
+                        evidence: f.evidence.clone(),
+                        risk: f.risk,
+                    })
+                }
+            }
+            if group.is_empty() { continue }
+            out.push("  ${DEEP}[${kind_name(k)}] ${u(group.len())}${RESET}\n")
+            let shown: u64 = 0
+            for f in group {
+                if shown >= REPORT_MAX_PREVIEW_PER_KIND { break }
+                shown = shown + 1
+                out.push("    ${badge(f.risk)} ${INK}${friendly_label(f.name, f.evidence)}${RESET}\n")
+                let source_label = if f.path.starts_with("MSI\\") { "msi" } else { "source" }
+                out.push("      ${MUTED}${source_label}: ${clip_tail(f.path, 100)}${RESET}\n")
+                if !f.evidence.is_empty() {
+                    out.push("      ${DEEP}evidence:${RESET} ${MUTED}${clip_tail(f.evidence, 96)}${RESET}\n")
+                }
+            }
+            if group.len() > shown {
+                out.push("      ${MUTED}... ${u(group.len() - shown)} more [${kind_name(k)}] (use --json for full list)${RESET}\n")
+            }
+        }
+    }
+
+    out.push(section("RISK BREAKDOWN"))
+    for r in all_risks() {
+        out.push(line(risk_name(r), u(count_by_risk(report.findings, r))))
+    }
+
+    if !report.errors.is_empty() {
+        out.push(section("ERRORS"))
+        for e in report.errors {
+            out.push("  ${CRIMSON}!${RESET} ${INK}${e}${RESET}\n")
+        }
+    }
+
+    out.push(footer(report))
+    if color { out } else { strip_ansi(out) }
+}
+
+/// Pretty-printed JSON projection for --json.
+pub fn render_json(report: ScanReport) -> str {
+    let apps: Vec<AppJson> = []
+    for a in report.apps {
+        apps.push(AppJson {
+            name: a.name.clone(),
+            publisher: a.publisher.clone(),
+            version: a.version.clone(),
+            install_location: a.install_location.clone(),
+            display_icon: a.display_icon.clone(),
+            uninstall_string: a.uninstall_string.clone(),
+            quiet_uninstall: a.quiet_uninstall.clone(),
+            msi: a.msi,
+            source: a.source.clone(),
+            size_bytes: a.size_bytes,
+            install_date: a.install_date.clone(),
+        })
+    }
+    let findings: Vec<FindingJson> = []
+    for f in report.findings {
+        findings.push(FindingJson {
+            name: f.name.clone(),
+            kind: kind_name(f.kind),
+            path: f.path.clone(),
+            evidence: f.evidence.clone(),
+            risk: risk_name(f.risk),
+        })
+    }
+    let errors: Vec<str> = []
+    for e in report.errors { errors.push(e.clone()) }
+    std.json.encode_pretty(ReportJson {
+        mode: mode_name(report.mode),
+        apps,
+        findings,
+        elapsed_ms: report.elapsed_ms,
+        surfaces: report.surfaces,
+        errors,
+    })
+}
+
+priv fn sample_report() -> ScanReport {
+    ScanReport {
+        mode: ScanMode.Default,
+        apps: [AppEntry {
+            name: "Example App",
+            publisher: "Example Co",
+            version: "1.2.3",
+            install_location: "C:\\Program Files\\Example App",
+            display_icon: "C:\\Program Files\\Example App\\Example.exe,0",
+            uninstall_string: "unins000.exe /SILENT",
+            quiet_uninstall: "unins000.exe /VERYSILENT",
+            msi: false,
+            source: "arp",
+            size_bytes: 2097152,
+            install_date: "2024-05-01",
+        }],
+        findings: [Finding {
+            name: "Example cache",
+            kind: FindingKind.File,
+            path: "C:\\Users\\sample\\AppData\\Local\\Example\\Cache",
+            evidence: "rule:example-cache",
+            risk: Risk.Safe,
+        }],
+        elapsed_ms: 12,
+        surfaces: 3,
+        errors: ["hkcu denied"],
+    }
+}
+
+test "render_json shape" {
+    let j = render_json(sample_report())
+    assert j.contains("\"mode\": \"default\"")
+    assert j.contains("\"kind\": \"file\"")
+    assert j.contains("\"risk\": \"safe\"")
+    assert j.contains("\"elapsed_ms\": 12")
+    assert j.contains("\"surfaces\": 3")
+    assert j.contains("\"size_bytes\": 2097152")
+    assert j.contains("\"install_date\": \"2024-05-01\"")
+    let back = std.json.decode<ReportJson>(j)?
+    assert back.apps.len() == 1
+    assert back.apps[0].name == "Example App"
+    assert back.apps[0].display_icon == sample_report().apps[0].display_icon
+    assert back.apps[0].size_bytes == 2097152
+    assert back.apps[0].install_date == "2024-05-01"
+    assert back.findings.len() == 1
+    assert back.findings[0].evidence == "rule:example-cache"
+    assert back.errors.len() == 1
+}
+
+test "render_text tiers and no-color" {
+    let r = sample_report()
+    let plain = render_text(r, false)
+    assert !plain.contains("\x1b[")
+    assert plain.contains("SUMMARY")
+    assert plain.contains("INSTALLED APPLICATIONS")
+    assert plain.contains("Example App")
+    assert plain.contains("2.0 MB")
+    assert plain.contains("2024-05-01")
+    assert plain.contains("FINDINGS BY KIND")
+    assert plain.contains("[file] 1")
+    assert plain.contains("[safe]")
+    assert plain.contains("RISK BREAKDOWN")
+    assert plain.contains("ERRORS")
+    assert plain.contains("hkcu denied")
+    assert plain.contains("--purge <name>")
+    assert render_text(r, true).contains("\x1b[")
+}
+
+test "format bytes helper" {
+    assert format_bytes(0) == "0 B"
+    assert format_bytes(512) == "512 B"
+    assert format_bytes(1024) == "1.0 KB"
+    assert format_bytes(1536) == "1.5 KB"
+    assert format_bytes(2097152) == "2.0 MB"
+    assert format_bytes(1073741824) == "1.0 GB"
+}
+
+test "format ms helper" {
+    assert format_ms(0) == "0 ms"
+    assert format_ms(205) == "205 ms"
+    assert format_ms(1500) == "1.5 s"
+    assert format_ms(65000) == "1m 5s"
+    assert format_ms(3660000) == "1h 1m"
+}
+
+test "clip tail and friendly label" {
+    assert clip_tail("short", 10) == "short"
+    assert clip_tail("abcdefghij", 5) == "abcde…"
+    assert clip_tail("ééééé", 3) == "ééé…"
+    assert friendly_label("Google Chrome", "rule:chrome-cache") == "Google Chrome"
+    assert !friendly_label("{F4AA4A08-1111-2222-3333-444444444444}", "ARP/MSI: MSI\\{F4AA4A08-1111-2222-3333-444444444444}").contains("{F4AA")
+    assert friendly_label("", "") == "Uninstall entry"
+}
+
+test "grouped finding counts" {
+    let r = sample_report()
+    assert count_by_risk(r.findings, Risk.Safe) == 1
+    assert count_by_risk(r.findings, Risk.Moderate) == 0
+    assert count_by_kind(r.findings, FindingKind.File) == 1
+    assert count_by_kind(r.findings, FindingKind.App) == 0
+    assert total_size_bytes(r.apps) == 2097152
+    let plain = render_text(r, false)
+    assert plain.contains("by risk:")
+    assert plain.contains("by kind:")
+    assert plain.contains("[safe] 1")
+    assert !plain.contains("more [")
+}
+
+test "unknown size count and estimated caveat" {
+    let sized = sample_report().apps[0].clone()
+    let unsized = AppEntry {
+        name: "No Size App",
+        publisher: "Example Co",
+        version: "1.0",
+        install_location: "",
+        display_icon: "",
+        uninstall_string: "",
+        quiet_uninstall: "",
+        msi: false,
+        source: "arp",
+        size_bytes: 0,
+        install_date: "",
+    }
+    assert unknown_size_count([sized.clone(), unsized.clone(), unsized.clone()]) == 2
+    assert unknown_size_count([sized.clone()]) == 0
+    assert size_caveat([sized.clone(), unsized.clone()]) == "(estimated; 1 apps report no size)"
+    assert size_caveat([sized.clone()]) == ""
+    let r = ScanReport {
+        mode: ScanMode.Default,
+        apps: [sized.clone(), unsized.clone()],
+        findings: [],
+        elapsed_ms: 1,
+        surfaces: 0,
+        errors: [],
+    }
+    let plain = render_text(r, false)
+    assert plain.contains("(estimated; 1 apps report no size)")
+    let r2 = ScanReport {
+        mode: ScanMode.Default,
+        apps: [sized.clone()],
+        findings: [],
+        elapsed_ms: 1,
+        surfaces: 0,
+        errors: [],
+    }
+    assert !render_text(r2, false).contains("estimated;")
+}

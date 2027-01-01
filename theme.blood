@@ -1,0 +1,110 @@
+namespace bleed
+
+/// ANSI crimson-on-black palette. All escape sequences are optional; strip_ansi removes them.
+pub const RESET: str = "\x1b[0m"
+pub const CRIMSON: str = "\x1b[38;2;249;114;110m"
+pub const DEEP: str = "\x1b[38;2;181;32;63m"
+pub const INK: str = "\x1b[38;2;243;227;224m"
+pub const MUTED: str = "\x1b[38;2;185;159;163m"
+pub const BOLD: str = "\x1b[1m"
+
+pub const VERSION: str = "0.1.1"
+
+/// Remove SGR escape sequences for --no-color and machine pipes.
+pub fn strip_ansi(s: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let start = s.find_from("\x1b", at) ?? s.len()
+        if start >= s.len() {
+            out.push(s[at..])
+            break
+        }
+        out.push(s[at..start])
+        let end = s.find_from("m", start + 1) ?? s.len()
+        if end >= s.len() {
+            at = start + 1
+        } else {
+            at = end + 1
+        }
+    }
+    out
+}
+
+fn pad(s: str, width: u64) -> str {
+    let out = s.clone()
+    while out.len() < width {
+        out.push(" ")
+    }
+    out
+}
+
+/// Crimson drop sigil + title; pass through strip_ansi when color is disabled.
+pub fn banner(color: bool) -> str {
+    let art = "        /\\\n       /  \\   B L E E D\n      | () |  clean-room Windows uninstaller\n       \\  /   Windows // $VERSION\n        \\/\n"
+    let head = if color { "${DEEP}${BOLD}$art${RESET}" } else { art }
+    let rule = if color { "${CRIMSON}==================================================${RESET}" } else { "==================================================" }
+    "${head}${rule}\n"
+}
+
+pub fn section(title: str) -> str {
+    "\n${DEEP}==${RESET} ${CRIMSON}${BOLD}$title${RESET}\n"
+}
+
+pub fn line(label: str, value: str) -> str {
+    "  ${MUTED}${pad(label, 16)}${RESET} ${INK}${value}${RESET}\n"
+}
+
+pub fn badge(r: Risk) -> str {
+    let c = match r {
+        Risk.Safe => "\x1b[38;2;110;220;160m",
+        Risk.Moderate => "\x1b[38;2;240;190;70m",
+        Risk.Aggressive => "\x1b[38;2;255;60;80m",
+    }
+    "${c}[${risk_name(r)}]${RESET}"
+}
+
+pub fn footer(report: ScanReport) -> str {
+    let ms = std.text.show(report.elapsed_ms)
+    let surfaces = std.text.show(report.surfaces)
+    let head = "${DEEP}--${RESET} ${MUTED}mode=${mode_name(report.mode)}  surfaces=$surfaces  elapsed=${ms}ms${RESET}\n"
+    "${head}  ${MUTED}Use --purge <name> to review and confirm removal.${RESET}\n"
+}
+
+test "banner and strip_ansi" {
+    let colored = banner(true)
+    assert colored.contains("B L E E D")
+    assert colored.contains("\x1b[")
+    assert !strip_ansi(colored).contains("\x1b[")
+    assert banner(false) == strip_ansi(banner(true))
+}
+
+test "theme helpers" {
+    assert section("SUMMARY").contains("SUMMARY")
+    assert line("mode", "deep").contains("mode")
+    assert line("mode", "deep").contains("deep")
+    assert strip_ansi(badge(Risk.Safe)) == "[safe]"
+    assert strip_ansi(badge(Risk.Moderate)) == "[moderate]"
+    assert strip_ansi(badge(Risk.Aggressive)) == "[aggressive]"
+}
+
+test "footer warns about purge" {
+    let r = ScanReport {
+        mode: ScanMode.Default,
+        apps: [],
+        findings: [],
+        elapsed_ms: 42,
+        surfaces: 7,
+        errors: [],
+    }
+    let f = strip_ansi(footer(r))
+    assert f.contains("--purge <name>")
+    assert f.contains("42ms")
+    assert f.contains("surfaces=7")
+}
+
+test "deep heading color passes AA large contrast on black" {
+    // rgb(181,32,63) on black is 3.24:1, above the 3:1 AA large-text floor;
+    // the previous rgb(168,30,58) measured 2.91:1 and failed it.
+    assert DEEP.contains("181;32;63")
+}

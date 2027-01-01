@@ -1,0 +1,399 @@
+namespace bleed
+
+/// Scan depth tiers. Scope, not a magic speed knob: each tier adds surfaces.
+@derive(Copy, Eq)
+pub enum ScanMode {
+    UltraFast,
+    Fast,
+    Default,
+    Deep,
+}
+
+@derive(Copy, Eq)
+pub enum Risk {
+    Safe,
+    Moderate,
+    Aggressive,
+}
+
+/// How directly a finding is tied to verified application ownership.
+@derive(Copy, Eq)
+pub enum Confidence {
+    Verified,
+    Likely,
+    Possible,
+}
+
+/// Label applied to evidence left behind by a deregistered application.
+pub const UNFINISHED_UNINSTALL: str = "Unfinished uninstall"
+
+@derive(Copy, Eq)
+pub enum FindingKind {
+    App,
+    InstallDir,
+    Shortcut,
+    Registry,
+    File,
+    Service,
+    Task,
+    Msi,
+}
+
+pub struct AppEntry {
+    pub system_component: bool = false
+    pub name: str,
+    pub publisher: str,
+    pub version: str,
+    pub install_location: str,
+    /// ARP DisplayIcon path (may include `,index`), or "".
+    pub display_icon: str,
+    pub uninstall_string: str,
+    pub quiet_uninstall: str,
+    pub msi: bool,
+    pub source: str,
+    /// Estimated installed size in bytes (ARP EstimatedSize in KB * 1024), or 0.
+    pub size_bytes: u64,
+    /// Install date formatted YYYY-MM-DD from ARP InstallDate (YYYYMMDD), or "".
+    pub install_date: str,
+    /// Install timestamp as FILETIME ticks (ARP key last-write, or Store
+    /// InstalledDate), or 0 when only a calendar date is known. Sort-only:
+    /// display always uses install_date.
+    pub install_time: u64 = 0
+    /// Store rows only: provisioned for all users (IsMachine) but not
+    /// installed for the current user (not IsUser). Removal for the
+    /// current user would fail lookup, so the UI refuses it up front.
+    pub store_machine_only: bool = false
+}
+
+pub struct Finding {
+    pub name: str,
+    pub kind: FindingKind,
+    pub path: str,
+    pub evidence: str,
+    pub risk: Risk,
+    pub confidence: Confidence = Confidence.Verified,
+}
+
+/// A previously removed app name (and optional last known InstallLocation) to re-check.
+pub struct RemovedAppHint {
+    pub name: str,
+    pub install_location: str = "",
+}
+
+pub struct Rule {
+    pub id: str,
+    pub display: str,
+    pub match_name: str,
+    pub risk: Risk,
+    pub paths: Vec<str>,
+    pub registry_keys: Vec<str>,
+}
+
+pub struct ScanReport {
+    pub mode: ScanMode,
+    pub apps: Vec<AppEntry>,
+    pub findings: Vec<Finding>,
+    pub elapsed_ms: u64,
+    pub surfaces: u64,
+    pub errors: Vec<str>,
+}
+
+priv fn parse_mode(s: str) -> ScanMode {
+    let t = s.trim().lower()
+    if t == "" || t == "ultra-fast" || t == "ultrafast" || t == "0" { return ScanMode.UltraFast }
+    if t == "fast" || t == "1" { return ScanMode.Fast }
+    if t == "default" || t == "2" { return ScanMode.Default }
+    if t == "deep" || t == "3" { return ScanMode.Deep }
+    ScanMode.UltraFast
+}
+
+pub fn mode_name(m: ScanMode) -> str {
+    match m {
+        ScanMode.UltraFast => "ultra-fast",
+        ScanMode.Fast => "fast",
+        ScanMode.Default => "default",
+        ScanMode.Deep => "deep",
+    }
+}
+
+pub fn risk_name(r: Risk) -> str {
+    match r {
+        Risk.Safe => "safe",
+        Risk.Moderate => "moderate",
+        Risk.Aggressive => "aggressive",
+    }
+}
+
+priv fn confidence_name(c: Confidence) -> str {
+    match c {
+        Confidence.Verified => "verified",
+        Confidence.Likely => "likely",
+        Confidence.Possible => "possible",
+    }
+}
+
+/// Snapshot entry for a previously removed app, ready for unfinished-uninstall checks.
+pub fn app_from_removed_hint(hint: RemovedAppHint) -> AppEntry {
+    AppEntry {
+        name: hint.name.clone(),
+        publisher: "",
+        version: "",
+        install_location: hint.install_location.clone(),
+        display_icon: "",
+        uninstall_string: "",
+        quiet_uninstall: "",
+        msi: false,
+        source: "",
+        size_bytes: 0,
+        install_date: "",
+    }
+}
+
+pub fn kind_name(k: FindingKind) -> str {
+    match k {
+        FindingKind.App => "app",
+        FindingKind.InstallDir => "install-dir",
+        FindingKind.Shortcut => "shortcut",
+        FindingKind.Registry => "registry",
+        FindingKind.File => "file",
+        FindingKind.Service => "service",
+        FindingKind.Task => "task",
+        FindingKind.Msi => "msi",
+    }
+}
+
+/// Normalized lowercase env root, or "" when unset/too short.
+fn env_root(key: str) -> str needs { std.sys.Env } {
+    let raw = std.sys.Env.var(key) ?? ""
+    if raw.trim().len() < 3 { return "" }
+    norm_path(raw).lower()
+}
+
+/// Root path without its drive letter, so OS-relative roots match on any drive.
+fn drive_suffix(root: str) -> str {
+    if root.len() < 3 { return "" }
+    let parts = root.split("\\")
+    if parts.len() < 2 || parts[0].len() != 2 || !parts[0].ends_with(":") { return "" }
+    root[2..].clone()
+}
+
+/// Parent directory of a normalized path, or "" when there is none.
+fn parent_dir(root: str) -> str {
+    let parts = root.split("\\")
+    if parts.len() < 2 { return "" }
+    let out: str = ""
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        if i > 0 { out.push("\\") }
+        out.push(parts[i])
+        i = i + 1
+    }
+    out
+}
+
+/// Name of the folder containing user profiles (e.g. "users" from "C:\Users\bob").
+fn users_folder_name(root: str) -> str {
+    let parent = parent_dir(root)
+    if drive_suffix(parent).len() < 2 { return "" }
+    let parts = parent.split("\\")
+    parts[parts.len() - 1].clone()
+}
+
+/// Protected roots and their derived rules, resolved from the environment once.
+pub struct ProtectedRoots {
+    pub denied: Vec<str>,
+    pub suffixes: Vec<str>,
+    pub user_names: Vec<str>,
+    /// Shared roots protected only at exact equality (Program Files root,
+    /// ProgramData root, AppData roots, profile root, %LOCALAPPDATA%\Programs):
+    /// app-specific subfolders below them stay claimable, roots never are.
+    pub exact: Vec<str>,
+}
+
+pub fn protected_roots() -> ProtectedRoots needs { std.sys.Env } {
+    let windir = env_root("WINDIR")
+    let pf = env_root("ProgramFiles")
+    let pf86 = env_root("ProgramFiles(x86)")
+    let programdata = env_root("ProgramData")
+    let localappdata = env_root("LOCALAPPDATA")
+    let appdata = env_root("APPDATA")
+    let userprofile = env_root("USERPROFILE")
+    let public = env_root("PUBLIC")
+
+    let denied: Vec<str> = []
+    if windir.len() >= 3 { denied.push(windir.clone()) }
+    if pf.len() >= 3 { denied.push("$pf\\common files") }
+    if pf86.len() >= 3 { denied.push("$pf86\\common files") }
+    if programdata.len() >= 3 { denied.push("$programdata\\microsoft") }
+    if localappdata.len() >= 3 { denied.push("$localappdata\\microsoft") }
+    if appdata.len() >= 3 { denied.push("$appdata\\microsoft") }
+    if public.len() >= 3 { denied.push(public.clone()) }
+
+    let suffixes: Vec<str> = []
+    let w_suf = drive_suffix(windir)
+    if w_suf.len() > 0 { suffixes.push(w_suf.clone()) }
+    let pf_suf = drive_suffix(pf)
+    if pf_suf.len() > 0 { suffixes.push("$pf_suf\\common files") }
+    let pf86_suf = drive_suffix(pf86)
+    if pf86_suf.len() > 0 { suffixes.push("$pf86_suf\\common files") }
+    let pd_suf = drive_suffix(programdata)
+    if pd_suf.len() > 0 { suffixes.push("$pd_suf\\microsoft") }
+
+    let user_names: Vec<str> = []
+    for root in [userprofile.clone(), public] {
+        let name = users_folder_name(root)
+        if name.len() >= 3 && !user_names.contains(name) { user_names.push(name) }
+    }
+    if user_names.len() == 0 { user_names.push("users") }
+    let exact: Vec<str> = []
+    for root in [pf.clone(), pf86.clone(), programdata.clone(), localappdata.clone(), appdata.clone(), userprofile.clone()] {
+        if root.len() >= 3 { exact.push(root.clone()) }
+    }
+    if localappdata.len() >= 3 { exact.push("$localappdata\\programs") }
+    ProtectedRoots { denied, suffixes, user_names, exact }
+}
+
+fn protected_form(path: str) -> str {
+    let raw = path.trim()
+    let clean = if raw.contains("/") || raw.contains("..") || raw.contains(".\\") || raw.contains(" \\")
+        || raw.starts_with("\\\\?\\") || raw.ends_with(".") || raw.ends_with(" ") {
+        norm_path(raw)
+    } else { raw.clone() }
+    clean.lower()
+}
+
+/// Protected roots that no rule or heuristic may delete, even in deep mode.
+/// OS and user-profile roots come from the process environment, never from
+/// host-specific drive letters or usernames.
+pub fn is_protected(path: str) -> bool needs { std.sys.Env } {
+    let p = protected_form(path)
+    if p.len() < 3 { return false }
+    is_protected_normalized(p, protected_roots())
+}
+
+/// Tree protection only (denied trees, suffixes, user dirs), ignoring the
+/// exact-root list. Env roots themselves are exact-protected as candidates
+/// yet remain valid bases: scan_env uses this to decide root usability.
+pub fn is_protected_tree(path: str) -> bool needs { std.sys.Env } {
+    let p = protected_form(path)
+    if p.len() < 3 { return true }
+    let r = protected_roots()
+    is_protected_normalized(p, ProtectedRoots { denied: r.denied, suffixes: r.suffixes, user_names: r.user_names, exact: [] })
+}
+
+pub fn is_protected_tree_with(path: str, roots: ProtectedRoots) -> bool {
+    let p = protected_form(path)
+    if p.len() < 3 { return true }
+    is_protected_normalized(p, ProtectedRoots { denied: roots.denied.clone(), suffixes: roots.suffixes.clone(), user_names: roots.user_names.clone(), exact: [] })
+}
+
+/// Same decision as is_protected against a prebuilt environment snapshot.
+pub fn is_protected_with(path: str, roots: ProtectedRoots) -> bool {
+    let p = protected_form(path)
+    if p.len() < 3 { return false }
+    is_protected_normalized(p, roots)
+}
+
+fn is_protected_normalized(p: str, r: ProtectedRoots) -> bool {
+    // UNC paths are never deletable targets (mirrors cleanup.c).
+    if p.starts_with("\\\\") { return true }
+    // Drive root ("c:\\") is a shared root, never a candidate.
+    if p.len() == 3 && p.ends_with("\\") { return true }
+    for d in r.denied {
+        if p == d || p.starts_with("$d\\") { return true }
+    }
+    let tail = if p.len() >= 3 && !p.starts_with("\\") { p[2..].clone() } else { "" }
+    // Shared roots at exact equality only (full path or drive-relative tail).
+    for e in r.exact {
+        if p == e { return true }
+        let esuf = drive_suffix(e.clone())
+        if esuf.len() > 0 && tail == esuf { return true }
+    }
+    if tail.len() > 0 {
+        for d in r.suffixes {
+            if tail == d || tail.starts_with("$d\\") { return true }
+        }
+    }
+    let user_dirs = [
+        "documents", "desktop", "pictures", "videos", "music", "downloads",
+        ".config", ".local\\share", "scoop",
+        "appdata\\roaming\\microsoft", "appdata\\local\\microsoft",
+    ]
+    if tail.len() > 0 {
+        for name in r.user_names {
+            let users_suffix = "\\$name\\"
+            if tail.starts_with(users_suffix) {
+                let rest = tail[users_suffix.len()..].clone()
+                let sep = rest.find_from("\\", 0) ?? rest.len()
+                let rel = if sep < rest.len() { rest[sep + 1..].clone() } else { "" }
+                // Profile/AppData shared roots at exact equality only:
+                // <user>\AppData, its Local/Roaming roots, and
+                // AppData\Local\Programs (the per-user install parent).
+                // Gated on the exact list so tree-only checks (env roots as
+                // scan bases) still pass these roots.
+                if r.exact.len() > 0 {
+                    if rel == "" { return true }
+                    for d in ["appdata", "appdata\\local", "appdata\\roaming", "appdata\\local\\programs"] {
+                        if rel == d { return true }
+                    }
+                }
+                for d in user_dirs {
+                    if rel == d || rel.starts_with("$d\\") { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+test "confidence labels" {
+    assert confidence_name(Confidence.Verified) == "verified"
+    assert confidence_name(Confidence.Likely) == "likely"
+    assert confidence_name(Confidence.Possible) == "possible"
+    let f = Finding { name: "ARP", kind: FindingKind.App, path: "HKLM\\SOFTWARE\\Uninstall\\Foo", evidence: "ev", risk: Risk.Safe }
+    assert f.confidence is Confidence.Verified
+    let h = app_from_removed_hint(RemovedAppHint { name: "Foo", install_location: "C:\\Program Files\\Foo" })
+    assert h.name == "Foo"
+    assert h.install_location == "C:\\Program Files\\Foo"
+    assert UNFINISHED_UNINSTALL == "Unfinished uninstall"
+}
+
+test "mode parsing" {
+    assert mode_name(parse_mode("ultra-fast")) == "ultra-fast"
+    assert mode_name(parse_mode("FAST")) == "fast"
+    assert mode_name(parse_mode("")) == "ultra-fast"
+    assert mode_name(parse_mode("deep")) == "deep"
+}
+
+test "protected roots" {
+    provide { std.sys.SystemEnv } {
+    assert is_protected("C:\\Windows\\System32")
+    assert is_protected("c:\\windows")
+    assert !is_protected("C:\\Program Files\\Foo")
+    assert !is_protected("C:\\Users\\sample\\AppData\\Local\\Foo")
+    assert is_protected("C:/Windows/System32/drivers/etc/hosts")
+    assert norm_path("C:/Windows/System32/drivers/etc/hosts") == "C:\\Windows\\System32\\drivers\\etc\\hosts"
+    assert is_protected("C:\\Windows.\\System32\\evil.dll")
+    assert is_protected("C:\\Users\\sample\\AppData\\Local\\..\\..\\Documents\\secret.txt")
+    assert is_protected("C:\\Users\\alice\\Documents\\secret.txt")
+    assert is_protected("C:\\Users\\alice\\AppData\\Local\\Microsoft\\Cache")
+    assert is_protected("C:\\")
+    assert is_protected("C:\\Program Files")
+    assert is_protected("C:\\ProgramData")
+    assert is_protected("C:\\Users\\alice")
+    assert is_protected("C:\\Users\\alice\\AppData")
+    assert is_protected("C:\\Users\\alice\\AppData\\Local")
+    assert is_protected("C:\\Users\\alice\\AppData\\Local\\Programs")
+    assert !is_protected("C:\\ProgramData\\Vendor\\App")
+    assert !is_protected("C:\\Users\\alice\\AppData\\Local\\Programs\\App")
+    assert norm_path("C:/Users/Sample/AppData/Local/../Local/Foo/") == "C:\\Users\\Sample\\AppData\\Local\\Foo"
+    }
+}
+
+test "scan mode parsing" {
+    assert mode_name(parse_mode("ultra-fast")) == "ultra-fast"
+    assert mode_name(parse_mode("FAST")) == "fast"
+    assert mode_name(parse_mode("")) == "ultra-fast"
+    assert mode_name(parse_mode("DEEP")) == "deep"
+    assert mode_name(parse_mode("3")) == "deep"
+}

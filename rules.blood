@@ -1,0 +1,298 @@
+namespace bleed
+
+/// JSON rule-pack schema: a top-level array of rule objects (also accepts an object with a `rules` array).
+/// Every entry requires all six fields:
+/// [ { "id": str, "display": str, "match_name": str,
+///     "risk": "safe" | "moderate" | "aggressive",
+///     "paths": [str], "registry_keys": [str] } ]
+/// `%VAR%` tokens in paths and registry_keys are expanded from the process environment.
+/// Paths under protected roots, aggressive rules, and empty rules are dropped on load.
+@derive(std.Json)
+pub struct RulePackEntry {
+    pub id: str,
+    pub display: str,
+    pub match_name: str,
+    pub risk: str,
+    pub paths: Vec<str>,
+    pub registry_keys: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct RulePack {
+    pub rules: Vec<RulePackEntry>,
+}
+
+fn rule(id: str, display: str, match_name: str, risk: Risk, paths: Vec<str>, registry_keys: Vec<str>) -> Rule {
+    Rule { id: id.clone(), display: display.clone(), match_name: match_name.clone(), risk, paths: paths.clone(), registry_keys: registry_keys.clone() }
+}
+
+/// Conservative built-in rules: app-specific cache folders only, no broad system paths.
+pub fn builtin_rules() -> Vec<Rule> {
+    [
+        rule("chrome-cache", "Chrome cache", "Google Chrome", Risk.Safe,
+            ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache",
+             "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Code Cache"], []),
+        rule("chromium-cache", "Chromium cache", "Chromium", Risk.Safe,
+            ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Cache",
+             "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Code Cache"], []),
+        rule("firefox-cache", "Firefox cache", "Mozilla Firefox", Risk.Safe,
+            ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\cache2"], []),
+        rule("vscode-cache", "VS Code cache", "Visual Studio Code", Risk.Safe,
+            ["%APPDATA%\\Code\\Cache", "%APPDATA%\\Code\\CachedData", "%APPDATA%\\Code\\logs"], []),
+        rule("discord-cache", "Discord cache", "Discord", Risk.Safe,
+            ["%APPDATA%\\discord\\Cache", "%APPDATA%\\discord\\Code Cache"], []),
+        rule("slack-cache", "Slack cache", "Slack", Risk.Safe,
+            ["%APPDATA%\\Slack\\Cache", "%APPDATA%\\Slack\\Code Cache"], []),
+        rule("npm-cache", "npm cache", "Node.js", Risk.Safe,
+            ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"], []),
+        rule("pip-cache", "pip cache", "Python", Risk.Safe,
+            ["%LOCALAPPDATA%\\pip\\Cache"], []),
+        rule("nuget-cache", "NuGet cache", "NuGet", Risk.Safe,
+            ["%LOCALAPPDATA%\\NuGet\\v3-cache"], []),
+        rule("yarn-cache", "Yarn cache", "Yarn", Risk.Safe,
+            ["%LOCALAPPDATA%\\Yarn\\Cache", "%APPDATA%\\Yarn\\Cache"], []),
+    ]
+}
+
+fn parse_risk(s: str) -> Risk {
+    let t = s.trim().lower()
+    if t == "safe" || t == "" { return Risk.Safe }
+    if t == "moderate" || t == "medium" { return Risk.Moderate }
+    Risk.Aggressive
+}
+
+/// Conservative gate for built-in and community rules.
+pub fn safe_rule(r: Rule) -> bool needs { std.sys.Env } {
+    if r.id.trim().is_empty() || r.match_name.trim().is_empty() { return false }
+    if r.paths.is_empty() && r.registry_keys.is_empty() { return false }
+    if r.risk is Risk.Aggressive { return false }
+    for p in r.paths {
+        if p.trim().is_empty() || is_protected(p) || is_protected(expand_env(p.clone())) { return false }
+    }
+    for k in r.registry_keys {
+        if k.trim().is_empty() || is_protected(k) || is_protected(expand_env(k.clone())) { return false }
+    }
+    true
+}
+
+/// Expand `%VAR%` tokens from the process environment; unknown vars stay literal.
+pub fn expand_env(s: str) -> str needs { std.sys.Env } {
+    let out: str = ""
+    let at: u64 = 0
+    loop {
+        let open = s.find_from("%", at) ?? s.len()
+        if open >= s.len() {
+            out.push(s[at..])
+            break out
+        }
+        out.push(s[at..open])
+        let close = s.find_from("%", open + 1) ?? s.len()
+        if close >= s.len() {
+            out.push(s[open..])
+            break out
+        }
+        let name = s[open + 1..close].clone()
+        let val = std.sys.Env.var(name)
+        if val is .Some(v) {
+            out.push(v)
+        } else {
+            out.push(s[open..close + 1])
+        }
+        at = close + 1
+    }
+}
+
+/// Resolve environment tokens in every path and registry key of a rule list.
+pub fn expand_rules(rules: Vec<Rule>) -> Vec<Rule> needs { std.sys.Env } {
+    let out: Vec<Rule> = []
+    for r in rules {
+        let paths: Vec<str> = []
+        for p in r.paths { paths.push(expand_env(p)) }
+        let keys: Vec<str> = []
+        for k in r.registry_keys { keys.push(expand_env(k)) }
+        out.push(Rule {
+            id: r.id.clone(),
+            display: r.display.clone(),
+            match_name: r.match_name.clone(),
+            risk: r.risk,
+            paths,
+            registry_keys: keys,
+        })
+    }
+    out
+}
+
+/// Expand environment tokens and keep only conservative, non-protected rules.
+/// Used by the universal scan and unfinished-uninstall checks.
+pub fn prepared_rules(rules: Vec<Rule>) -> Vec<Rule> needs { std.sys.Env } {
+    let out: Vec<Rule> = []
+    for r in expand_rules(rules) {
+        if !safe_rule(r) { continue }
+        out.push(r.clone())
+    }
+    out
+}
+
+/// Load `*.json` rule packs from `dir`; missing or malformed packs are skipped.
+pub fn load_rules(dir: str) -> Vec<Rule> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<Rule> = []
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+    for e in entries {
+        if !e.name.ends_with(".json") { continue }
+        let path = std.path.join(dir, e.name)
+        let loaded: Option<str> = try { Option.Some(std.sys.Fs.read_text(path)?) } catch {
+            std.sys.IoError { .. } => Option.None,
+            std.Malformed { .. } => Option.None,
+        }
+        let .Some(text) = loaded else { continue }
+        if text.is_empty() { continue }
+        let loaded: Option<Vec<RulePackEntry>> = try {
+            Option.Some(std.json.decode<Vec<RulePackEntry>>(text)?)
+        } catch {
+            std.json.Bad { .. } => try {
+                Option.Some(std.json.decode<RulePack>(text)?.rules)
+            } catch {
+                std.json.Bad { .. } => Option.None,
+            }
+        }
+        let .Some(items) = loaded else { continue }
+        for entry in move items {
+            let paths: Vec<str> = []
+            for p in entry.paths { paths.push(expand_env(p)) }
+            let keys: Vec<str> = []
+            for k in entry.registry_keys { keys.push(expand_env(k)) }
+            let r = Rule {
+                id: entry.id,
+                display: entry.display,
+                match_name: entry.match_name,
+                risk: parse_risk(entry.risk),
+                paths,
+                registry_keys: keys,
+            }
+            if safe_rule(r) { out.push(r) }
+        }
+    }
+    out
+}
+
+test "builtin rules are conservative" {
+    provide { std.sys.SystemEnv } {
+    let rules = builtin_rules()
+    assert rules.len() >= 8
+    for r in rules {
+        assert safe_rule(r)
+        assert r.risk is Risk.Safe
+        assert !r.paths.is_empty()
+        for p in r.paths {
+            assert !is_protected(p)
+            assert p.starts_with("%LOCALAPPDATA%\\") || p.starts_with("%APPDATA%\\")
+        }
+    }
+    }
+}
+
+test "safe_rule rejects dangerous rules" {
+    provide { std.sys.SystemEnv } {
+    let sys = Rule {
+        id: "bad-sys",
+        display: "System",
+        match_name: "Windows",
+        risk: Risk.Safe,
+        paths: ["C:\\Windows\\System32"],
+        registry_keys: [],
+    }
+    assert !safe_rule(sys)
+    let protected = Rule {
+        id: "bad-protected",
+        display: "Edge",
+        match_name: "Microsoft Edge",
+        risk: Risk.Safe,
+        paths: ["C:\\Users\\sample\\AppData\\Local\\Microsoft\\Edge\\Cache"],
+        registry_keys: [],
+    }
+    assert !safe_rule(protected)
+    let aggressive = Rule {
+        id: "bad-aggressive",
+        display: "Broad",
+        match_name: "Anything",
+        risk: Risk.Aggressive,
+        paths: ["%APPDATA%\\Foo"],
+        registry_keys: [],
+    }
+    assert !safe_rule(aggressive)
+    let empty = Rule {
+        id: "bad-empty",
+        display: "Empty",
+        match_name: "Nothing",
+        risk: Risk.Safe,
+        paths: [],
+        registry_keys: [],
+    }
+    assert !safe_rule(empty)
+    let bare_root = Rule {
+        id: "bad-root",
+        display: "Root",
+        match_name: "Foo",
+        risk: Risk.Safe,
+        paths: ["%LOCALAPPDATA%"],
+        registry_keys: [],
+    }
+    assert !safe_rule(bare_root)
+    let user_dir = Rule {
+        id: "bad-userdir",
+        display: "Desktop",
+        match_name: "Foo",
+        risk: Risk.Safe,
+        paths: ["%USERPROFILE%\\Desktop\\Foo\\Cache"],
+        registry_keys: [],
+    }
+    assert !safe_rule(user_dir)
+    }
+}
+
+test "prepared_rules expands and drops unsafe rules" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("WINDIR", "C:\\Windows")
+        std.sys.Env.Test.set("ProgramFiles", "C:\\Program Files")
+        std.sys.Env.Test.set("ProgramFiles(x86)", "C:\\Program Files (x86)")
+        std.sys.Env.Test.set("ProgramData", "C:\\ProgramData")
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\sample\\AppData\\Local")
+        std.sys.Env.Test.set("USERPROFILE", "C:\\Users\\sample")
+        std.sys.Env.Test.set("PUBLIC", "C:\\Users\\Public")
+        let rules: Vec<Rule> = [
+            rule("ok", "Foo", "Foo", Risk.Safe, ["%LOCALAPPDATA%\\Foo\\Cache"], []),
+            rule("sys", "Foo", "Foo", Risk.Safe, ["C:\\Windows\\System32"], []),
+        ]
+        let ready = prepared_rules(rules)
+        assert ready.len() == 1
+        assert ready[0].id == "ok"
+        assert ready[0].paths[0] == "C:\\Users\\sample\\AppData\\Local\\Foo\\Cache"
+        assert ready[0].risk is Risk.Safe
+    }
+}
+
+test "risk parsing" {
+    assert parse_risk(" safe ") is Risk.Safe
+    assert parse_risk("MODERATE") is Risk.Moderate
+    assert parse_risk("aggressive") is Risk.Aggressive
+    assert parse_risk("unknown") is Risk.Aggressive
+}
+test "load_rules decodes packs and filters protected paths" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("WINDIR", "C:\\Windows")
+        std.sys.Env.Test.set("ProgramFiles", "C:\\Program Files")
+        std.sys.Env.Test.set("ProgramFiles(x86)", "C:\\Program Files (x86)")
+        std.sys.Env.Test.set("ProgramData", "C:\\ProgramData")
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\sample\\AppData\\Local")
+        std.sys.Env.Test.set("USERPROFILE", "C:\\Users\\sample")
+        std.sys.Env.Test.set("PUBLIC", "C:\\Users\\Public")
+        std.sys.Fs.make_dir_all("packs")?
+        std.sys.write_text("packs/community.json", "[{\"id\":\"foo\",\"display\":\"Foo\",\"match_name\":\"Foo App\",\"risk\":\"safe\",\"paths\":[\"%LOCALAPPDATA%\\\\Foo\\\\Cache\"],\"registry_keys\":[]},{\"id\":\"bad\",\"display\":\"Bad\",\"match_name\":\"Windows\",\"risk\":\"safe\",\"paths\":[\"C:\\\\Windows\\\\System32\"],\"registry_keys\":[]}]")?
+        std.sys.write_text("packs/ignore.txt", "not json")?
+        let rules = load_rules("packs")
+        assert rules.len() == 1
+        assert rules[0].id == "foo"
+        assert rules[0].risk is Risk.Safe
+        assert rules[0].paths[0].contains("Foo")
+    }
+}

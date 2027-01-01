@@ -1,0 +1,70 @@
+namespace bleed
+
+test "utf16 round trip" {
+    let w = wide("Crimson Sweep")
+    assert w.len() == 14
+    assert w[13] == 0
+    assert utf16_to_str(w.view_of()) == "Crimson Sweep"
+}
+
+test "utf16 stops at nul" {
+    let buf: Vec<u16> = [65, 66, 0, 67]
+    assert utf16_to_str(buf.view_of()) == "AB"
+    let empty: Vec<u16> = [0]
+    assert utf16_to_str(empty.view_of()) == ""
+}
+
+test "autoscale workers derive from cores with override" {
+    assert autoscale_workers_for(0, 0) == 1
+    assert autoscale_workers_for(1, 0) == 1
+    assert autoscale_workers_for(2, 0) == 1
+    assert autoscale_workers_for(8, 0) == 7
+    assert autoscale_workers_for(64, 0) == 32
+    assert autoscale_workers_for(8, 1) == 1
+    assert autoscale_workers_for(8, 32) == 32
+    assert autoscale_workers_for(8, 33) == 7
+    assert autoscale_workers_for(8, 999) == 7
+}
+
+test "autoscale bound derives from RAM clamped" {
+    assert autoscale_bound_for(0) == 1024
+    assert autoscale_bound_for(512) == 1024
+    assert autoscale_bound_for(1024) == 1024
+    assert autoscale_bound_for(16384) == 16384
+    assert autoscale_bound_for(262144) == 262144
+    assert autoscale_bound_for(1048576) == 262144
+}
+
+test "autoscale chunk from measured throughput clamped" {
+    assert autoscale_chunk_for(0, 10, 4) == 1
+    assert autoscale_chunk_for(32, 10, 0) == 1
+    assert autoscale_chunk_for(32, 0, 4) == 128
+    assert autoscale_chunk_for(32, 4, 4) == 32
+    assert autoscale_chunk_for(32, 40, 4) == 3
+    assert autoscale_chunk_for(32, 1000, 4) == 1
+    assert autoscale_chunk_for(10000, 1, 4) == 1024
+}
+
+test "workers override parse rejects invalid" {
+    assert parse_workers_override("") == 0
+    assert parse_workers_override(" 1 ") == 1
+    assert parse_workers_override("16") == 16
+    assert parse_workers_override("32") == 32
+    assert parse_workers_override("0") == 0
+    assert parse_workers_override("33") == 0
+    assert parse_workers_override("999") == 0
+    assert parse_workers_override("-1") == 0
+    assert parse_workers_override("abc") == 0
+    assert parse_workers_override("1.5") == 0
+    assert parse_workers_override("  ") == 0
+}
+
+test "win32 constants" {
+    assert HKEY_LOCAL_MACHINE != HKEY_CURRENT_USER
+    assert (KEY_READ | KEY_WOW64_64KEY) == 0x20119
+    assert (KEY_READ | KEY_WOW64_32KEY) == 0x20219
+    assert FILE_ATTRIBUTE_DIRECTORY == 0x10
+    assert REG_SZ == 1
+    assert REG_DWORD == 4
+    assert INVALID_FILE_ATTRIBUTES == 0xFFFFFFFF
+}

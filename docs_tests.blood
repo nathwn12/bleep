@@ -1,0 +1,211 @@
+namespace bleed
+
+// Contract checks for the native chrome, themed panels, window geometry and
+// cross-language data formats. These read the repository files directly.
+
+fn read_repo_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+fn count_sub(text: str, needle: str) -> u64 {
+    let count: u64 = 0
+    let at: u64 = 0
+    loop {
+        let hit = text.find_from(needle, at) ?? text.len()
+        if hit >= text.len() { break }
+        count = count + 1
+        at = hit + needle.len()
+    }
+    count
+}
+
+fn rgb_number(raw: str) -> u64 {
+    try { std.num.parse_u64(raw.trim())? } catch { std.Malformed { .. } => 999u64, std.Overflow { .. } => 999u64 }
+}
+
+fn rgb_literals(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let start = src.find_from("RGB(", at) ?? src.len()
+        if start >= src.len() { break }
+        let close = src.find_from(")", start + 4) ?? src.len()
+        if close >= src.len() { break }
+        let parts = src[start + 4..close].clone().split(",")
+        if parts.len() == 3u64 {
+            out.push("srgb(${rgb_number(parts[0])}, ${rgb_number(parts[1])}, ${rgb_number(parts[2])}, 1.0)")
+        }
+        at = close + 1
+    }
+    out
+}
+
+test "package and native sources use no stock dialogs, popup menus or comdlg32" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let pkg = read_repo_file("package.blood")?
+        let build = read_repo_file("build.ps1")?
+        let banned_imports = ["MessageBoxW", "MessageBoxA", "GetSaveFileNameW", "GetSaveFileNameA",
+            "ShellExecuteW", "ShellExecuteA", "TrackPopupMenu", "CreatePopupMenu",
+            "comdlg32", "SHBrowseForFolderW", "SHBrowseForFolderA", "IFileDialog"]
+        for name in banned_imports {
+            assert !pkg.contains(name)
+            assert !build.contains(name)
+        }
+        let banned_calls = ["MessageBoxW(", "MessageBoxA(", "MessageBox(", "GetSaveFileNameW(",
+            "GetSaveFileNameA(", "ShellExecuteW(", "ShellExecuteA(", "TrackPopupMenu(",
+            "TrackPopupMenuEx(", "CreatePopupMenu(", "SHBrowseForFolderW(",
+            "SHBrowseForFolderA(", "IFileDialog"]
+        let sources: [str] = ["caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c", "menus.h", "panels.h"]
+        for path in sources {
+            let src = read_repo_file(path)?
+            for call in banned_calls {
+                assert !src.contains(call)
+            }
+        }
+        let cleanup = read_repo_file("cleanup.c")?
+        assert cleanup.contains("ShellExecuteExW(")
+    }
+}
+
+test "native popup and panel colors match the Blood palette tokens" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let ui = read_repo_file("ui.blood")?
+        for path in ["menus.h", "panels.h", "caption.c"] {
+            let src = read_repo_file(path)?
+            let colors = rgb_literals(src)
+            assert !colors.is_empty()
+            for color in colors {
+                assert ui.contains(color)
+            }
+        }
+    }
+}
+
+fn standard_bounds(spec: ui.app.WindowSpec) -> (f32, f32, f32, f32) {
+    match spec.kind {
+        .Standard { initial_size, min: .Some(lo), .. } => (initial_size.w, initial_size.h, lo.w, lo.h),
+        _ => (0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+test "main and depth window specs pin the redesigned geometry" {
+    let (mw, mh, mminw, mminh) = standard_bounds(main_window_spec(true))
+    assert mw == 588.0 && mh == 825.0
+    assert mminw == 576.0 && mminh == 500.0
+    let (dw, dh, dminw, dminh) = standard_bounds(depth_window_spec(true))
+    assert dw == 720.0 && dh == 560.0
+    assert dminw == 576.0 && dminh == 480.0
+    let m = main_window_spec(false)
+    assert m.motion is ui.MotionPref.Instant
+    assert m.theme is ui.tokens.Theme.Dark
+}
+
+test "DESIGN-LAW vendor folder wording stays rows-only (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let law = read_repo_file("docs/DESIGN-LAW.md")?
+        assert law.contains("a vendor shortcut folder is removed only when empty after its checked")
+        assert !law.contains("loses only its contained .lnk files")
+        let depth = read_repo_file("ui_depth.blood")?
+        assert depth.contains("Shortcut folder (removed only when empty)")
+        assert !depth.contains("contained shortcuts cleared first")
+        let trace = read_repo_file("trace.c")?
+        assert !trace.contains("vendor_sweep_walk")
+        assert !trace.contains("VendorSweep")
+    }
+}
+
+test "GUI force batch stages Store rows through the trace stage (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let ui = read_repo_file("ui.blood")?
+        assert ui.contains("batch_store_force_stage(s.batch_force, true)")
+        assert ui.contains("if s.batch_force && s.batch_capture_src != a.source")
+    }
+}
+
+test "locker-kill denylist and empty-shell endgame stay guarded (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let trace = read_repo_file("trace.c")?
+        // Fail-closed denylist plus the single explorer exception.
+        for name in ["smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
+            "services.exe", "lsass.exe", "svchost.exe", "bleed.exe",
+            "explorer.exe"] {
+            assert trace.contains(name)
+        }
+        // Rm is a locker oracle loaded dynamically; bleed never asks Rm
+        // itself to shut anything down.
+        assert trace.contains("rstrtmgr.dll")
+        assert trace.contains("LOAD_LIBRARY_SEARCH_SYSTEM32")
+        assert trace.contains("RmGetList")
+        assert trace.contains("TerminateProcess")
+        assert !trace.contains("RmShutdown(")
+        assert !trace.contains("RmForceShutdown")
+        // Failed locks re-verify the pid image before terminating.
+        assert trace.contains("STILL_ACTIVE")
+        assert trace.contains("QueryFullProcessImageNameW")
+        // Empty-shell endgame: one schedule attempt through the existing
+        // owned-path gate, empty shells only (no direct boot-queue writes).
+        assert trace.contains("bleed_schedule_delete(root, 1)")
+        assert !trace.contains("PendingFileRenameOperations")
+        // Shared install folders are refused outright, never recycled
+        // or content-cleaned (mirrors the schedule-delete shared gate).
+        assert trace.contains("shared_install_folder_refused") || trace.contains("Shared install folder: claimed by another registration")
+        // Vendor folders keep their remove-if-empty short-circuit first.
+        assert trace.contains("clean_vendor_folder(path)")
+        assert trace.contains("clean_folder_contents(path)")
+    }
+}
+
+test "Store TSV header and row format agree on 13 columns" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let store = read_repo_file("store.c")?
+        let start = store.find_from("PackageFullName\\tPackageFamilyName", 0) ?? store.len()
+        assert start < store.len()
+        let end = store.find_from("\\r\\n", start) ?? store.len()
+        let cols = store[start..end].clone().split("\\t")
+        assert cols.len() == 13u64
+        assert cols[0] == "PackageFullName"
+        assert cols[3] == "Publisher"
+        assert cols[9] == "InstalledDate"
+        assert cols[10] == "SizeBytes"
+        assert cols[11] == "InstallTimeTicks"
+        assert cols[12] == "MainExecutable"
+        let fmt_start = store.find_from("L\"%.*ls\\t", 0) ?? store.len()
+        assert fmt_start < store.len()
+        let fmt_end = store.find_from("\"", fmt_start + 2u64) ?? store.len()
+        let fmt = store[fmt_start..fmt_end].clone()
+        assert count_sub(fmt, "%") == cols.len()
+        assert count_sub(fmt, "\\t") == cols.len() - 1u64
+    }
+}
+
+test "creation-policy transient deletes and parent sweeps stay wired (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let trace = read_repo_file("trace.c")?
+        assert trace.contains("sweep_empty_bleed_parents")
+        assert trace.contains("path_under_bleed_cache")
+        let cleanup = read_repo_file("cleanup.c")?
+        assert cleanup.contains("sweep_bleed_parents")
+        assert cleanup.contains("delete_key_if_empty")
+        assert cleanup.contains("bleed_dscan_cancel")
+        let owned = read_repo_file("owned.c")?
+        assert owned.contains("sweep_owned_parents")
+        assert owned.contains("RegDeleteKeyW(HKEY_CURRENT_USER, subkey)")
+        let caption = read_repo_file("caption.c")?
+        assert caption.contains("sweep_dead_assets")
+        assert caption.contains("bleed-%lu-")
+        assert caption.contains("bleed-dscan-")
+        let store = read_repo_file("store.c")?
+        assert store.contains("sweep_dead_store_files")
+        let depth = read_repo_file("ui_depth.blood")?
+        assert depth.contains("dscan_cleanup_files")
+        let ui = read_repo_file("ui.blood")?
+        assert ui.contains("pref(wide(\"RestorePoint\"), -1, 0)")
+        assert ui.contains("sweep_stale_recovery_tags")
+        let scan = read_repo_file("scan.blood")?
+        // No inventory cache (warm reuse measured slower than live reads);
+        // only the legacy-file sweep keeps the old cache path.
+        assert !scan.contains("BLEEDCACHE")
+        assert !scan.contains("cache_lookup")
+        assert scan.contains("sweep_legacy_cache")
+    }
+}

@@ -1,0 +1,2596 @@
+namespace bleed
+
+// Per-app removal window (Revo/Geek model, clean-room implementation).
+// One window, three auto phases (no Step N of 4 chrome, no Back/Next/Finish chain):
+//   A Removing - headline + thin progress/status line; ui.blood auto-starts removal.
+//   B Findings - ONE grouped, pre-selected findings tree and ONE toolbar row:
+//                [Select all] [Deselect all] ... [N selected]; footer:
+//                [Delete selected (N)] [Close].
+//   C Removed  - plain summary and Close only. A finished scan with zero items goes
+//                straight here. A failed purge stays honest: folder not removed yet,
+//                exact .bleed-{tag} path, Retry folder removal + quiet Undo removal.
+//
+// Tree rules (ui.blood owns the message handlers; this file owns the layout + pure cascade):
+//   Group order: Folders -> Shortcuts -> Registry -> Services -> Tasks.
+//   Canonical ids come from ui.blood step3_node_id_trace / step3_node_id_finding, so
+//   trace lines and depth findings merge onto one node and the toolbar counter
+//   (step3_selected_count) equals the tree's checked nodes. Self-trace rows render only
+//   through trace_line_visible (never shown). Stale post-clean rows are pruned by
+//   ui.blood prune_stale_trace_files; this view renders whatever visible rows remain.
+//   Files nest under their folder node (parent_dir match); registry rows show the key
+//   path on line 1 and a plain value line on line 2; internal trace codes never show.
+//   Checkbox rule: a folder node covers itself + its child files; a top-level group
+//   covers every node in it. All checked = tick, none = blank, some = dash. Clicking a
+//   checkbox targets on = (state != checked). Full group/folder cascade lives in
+//   tree_set_group (pure, tested) and ui.blood wiring needs are listed in the sentinel.
+//   Collapse: folder nodes start expanded when they hold <= 8 files, collapsed when they
+//   hold more. s.depth_collapsed[slot] flips that default for folder slot (existing
+//   UiMsg.DepthCategory { cat: slot }); collapsed children never enter the scene.
+
+pub fn depth_tier(mode: u8) -> ScanMode {
+    if mode == 0u8 { ScanMode.Fast } else if mode == 1u8 { ScanMode.Default } else { ScanMode.Deep }
+}
+
+/// Default checkbox state for a fresh depth scan: every matched item
+/// starts pre-selected, Possible tier included (owner override,
+/// DESIGN-LAW Law 4). Possible matches are visually marked; the review
+/// tree, protected-root gates, and the two-click Delete confirm are the
+/// safeguard. The owner unchecks false positives.
+pub fn depth_default_checked(findings: Vec<Finding>) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for _f in findings {
+        out.push(true)
+    }
+    out
+}
+
+/// Checked state for a rescan: preserve the user's prior choice by path
+/// for items still present; new items take the default (selected).
+pub fn depth_checked_preserved(old_findings: Vec<Finding>, old_checked: [bool], new_findings: Vec<Finding>) -> Vec<bool> {
+    if old_findings.len() == 0u64 { return depth_default_checked(new_findings) }
+    let out: Vec<bool> = []
+    for f in new_findings {
+        let kept: Option<bool> = Option.None
+        let i: u64 = 0
+        while i < old_findings.len() && i < old_checked.len() {
+            if force_paths_equal(old_findings[i].path, f.path) { kept = Option.Some(old_checked[i]); break }
+            i = i + 1u64
+        }
+        out.push(kept.unwrap_or(true))
+    }
+    out
+}
+
+/// Continuation tags for an async depth scan: applied by
+/// ui.blood depth_scan_continue when the scan completes (or inline on
+/// the synchronous fallback).
+pub const DSCAN_CONT_NONE: u8 = 0u8
+pub const DSCAN_CONT_CLEAN: u8 = 1u8
+pub const DSCAN_CONT_CLEAN_CANCELLED: u8 = 2u8
+pub const DSCAN_CONT_FINALIZE: u8 = 3u8
+pub const DSCAN_CONT_FINISH_PRIMARY: u8 = 4u8
+pub const DSCAN_CONT_OWNED: u8 = 6u8
+pub const DSCAN_CONT_DEPTH_DO: u8 = 8u8
+pub const DSCAN_CONT_RECYCLE: u8 = 9u8
+
+/// One finished leftover scan, ready to apply to state.
+pub struct DepthScanResult {
+    pub findings: Vec<Finding>,
+    pub elapsed_ms: u64,
+    pub surfaces: u64,
+    pub errors: Vec<str>,
+}
+
+/// Apply a finished leftover scan to state: findings, default-checked
+/// init, recyclable recompute, scanning flags, note. Shared tail of the
+/// synchronous scan and the off-thread child-process scan. Identical
+/// semantics to the old synchronous scan_depth_for_app tail.
+pub fn apply_depth_scan_result(mut s: AppState, r: DepthScanResult) needs { WinNativeSys } {
+    s.owned_confirm = false
+    s.depth_ms = r.elapsed_ms
+    s.depth_surfaces = r.surfaces
+    s.depth_errors = r.errors.clone()
+    let prior_checked = depth_checked_preserved(s.depth_findings.clone(), s.depth_checked.clone(), r.findings.clone())
+    s.depth_findings = r.findings.clone()
+    s.recyclable = []
+    let i: u64 = 0
+    while i < s.depth_findings.len() {
+        if cache_action(s, i, false) == 1 { s.recyclable.push(i) }
+        i = i + 1
+    }
+    // Owner standard: every matched item starts pre-selected (Possible
+    // tier included); prior rescan choices are preserved by path.
+    s.depth_checked = prior_checked
+    s.depth_scanning = false
+    s.depth_scanned = true
+    let total = step3_selected_count(s)
+    let found = s.depth_findings.len()
+    s.depth_note = if s.reboot_needed { "Restart required. Review matches after restarting." }
+        else if found > 0u64 { "${fmt_int(found)} items found · ${fmt_int(total)} pre-selected · ${format_ms(r.elapsed_ms)} · Possible matches are marked - uncheck anything to keep." }
+        else { "No leftover items found · ${format_ms(r.elapsed_ms)}." }
+}
+
+/// Synchronous per-app leftover scan (tier-gated, protected-root safe).
+/// Fallback only: the GUI path runs begin_depth_scan off-thread and
+/// applies the same result through apply_depth_scan_result.
+pub fn scan_depth_for_app_sync(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
+    let .Some(app) = s.depth_app else { s.depth_scanning = false; return }
+    let mode = depth_tier(s.depth_mode)
+    let rules = expand_rules(builtin_rules())
+    let unfinished: Vec<Finding> = if s.removal_done { scan_unfinished_names([app.name.clone()], rules.clone()) } else { [] }
+    let r = scan_app_leftovers(app, mode, rules)
+    let findings = r.findings
+    for f in unfinished { findings.push(f.clone()) }
+    apply_depth_scan_result(mut s, DepthScanResult { findings: findings.clone(), elapsed_ms: r.elapsed_ms, surfaces: r.surfaces, errors: r.errors.clone() })
+}
+
+fn dscan_file(kind: str) -> str needs { WinRegSys, WinNativeSys } {
+    let dir = env_var("TEMP").unwrap_or("")
+    if dir.len() == 0u64 { return "" }
+    let leaf = "bleed-dscan-${WinNativeSys.process_id()}-$kind.tsv"
+    if dir.ends_with("\\") { "${dir}$leaf" } else { "${dir}\\$leaf" }
+}
+
+/// Delete both dscan temp files (Law 9: transients never survive the
+/// operation). Callers invoke this only at terminal points — poll
+/// completion/failure, the synchronous fallback, and dialog close (after
+/// cancelling the child) — never while the child still runs.
+fn dscan_cleanup_files() needs { WinRegSys, WinNativeSys } {
+    for kind in ["req", "out"] {
+        let p = dscan_file(kind.clone())
+        if p.len() > 0u64 { let _ = WinNativeSys.delete_file(wide(p)) }
+    }
+}
+
+/// Start the leftover scan off-thread: write the request file, spawn a
+/// child copy of this process (--bleed-depth-scan, store.c pattern),
+/// set depth_scanning. Completion is applied by poll_depth_scan on a
+/// DepthTick; `cont` names the caller continuation. Returns true when
+/// the async scan is in flight (caller returns and lets the poll apply
+/// the continuation), false when the synchronous fallback already
+/// applied the result (caller runs its continuation inline).
+/// Queue a scan continuation (deduped, order-preserving): overlapping
+/// operations must all run their post-scan work, never retarget-loss.
+pub fn push_dscan_cont(mut s: AppState, cont: u8) {
+    if cont == 0u8 || s.depth_scan_conts.contains(cont) { return }
+    s.depth_scan_conts.push(cont)
+}
+
+pub fn begin_depth_scan(mut s: AppState, cont: u8) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
+    if s.depth_app is .None { return false }
+    // Already scanning (e.g. a finalize/clean tick re-entering while
+    // the poll has not fired yet): keep the single in-flight child and
+    // retarget the continuation instead of spawning a new child per
+    // tick, which would starve poll completion forever.
+    if s.depth_scanning { push_dscan_cont(mut s, cont); return true }
+    push_dscan_cont(mut s, cont)
+    let .Some(app) = s.depth_app else { return false }
+    let req_path = dscan_file("req")
+    let out_path = dscan_file("out")
+    if req_path.len() > 0u64 && out_path.len() > 0u64 {
+        let text = encode_dscan_request(app, s.depth_mode, s.removal_done)
+        let written = try {
+            std.sys.write_text(req_path.clone(), text)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if written { let _ = WinNativeSys.delete_file(wide(out_path)) }
+        if written && WinNativeSys.dscan_start(wide(req_path), wide(out_path)) == 3 {
+            s.depth_scanning = true
+            return true
+        }
+    }
+    // Fallback: temp unwritable or self-spawn refused. Run the identical
+    // scan synchronously so the result is never lost. Drop this scan's
+    // continuation first so it cannot drain again at the next scan, and
+    // remove any req file written above (Law 9 transient guarantee).
+    dscan_cleanup_files()
+    let keep_conts: Vec<u8> = []
+    for c in s.depth_scan_conts.clone() { if c != cont { keep_conts.push(c) } }
+    s.depth_scan_conts = keep_conts
+    scan_depth_for_app_sync(mut s)
+    false
+}
+
+/// Poll the off-thread scan from a DepthTick. Returns false while the
+/// child still runs; true once the result (or the synchronous fallback
+/// after a child failure) has been applied through the shared tail.
+pub fn poll_depth_scan(mut s: AppState) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
+    if !s.depth_scanning { return true }
+    let rc = WinNativeSys.dscan_status()
+    if rc == 3 { return false }
+    if rc == 0 {
+        let out_path = dscan_file("out")
+        if out_path.len() > 0u64 {
+            let parsed: Option<DepthScanResult> = try { parse_dscan_result(std.sys.Fs.read_text(out_path)?) } catch { std.sys.IoError { .. } => Option.None, std.Malformed { .. } => Option.None }
+            if parsed is .Some(r) {
+                apply_depth_scan_result(mut s, r)
+                dscan_cleanup_files()
+                return true
+            }
+        }
+    }
+    // Child failed or output unreadable: synchronous fallback. The child
+    // is no longer running on any path reaching here, so both temp files
+    // can be deleted before the fallback runs (Law 9).
+    dscan_cleanup_files()
+    scan_depth_for_app_sync(mut s)
+    true
+}
+
+// ---- Off-thread scan job files (parent GUI <-> --bleed-depth-scan child) ----
+// TSV with %-escaping for %, tab, CR, LF so any field survives one line.
+
+pub fn dscan_escape(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = std.text.byte(s, i)
+        if b == 37u8 { out = "${out}%25" }
+        else if b == 9u8 { out = "${out}%09" }
+        else if b == 10u8 { out = "${out}%0A" }
+        else if b == 13u8 { out = "${out}%0D" }
+        else { out = "${out}${s[i..i + 1u64].clone()}" }
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn dscan_unescape(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if std.text.byte(s, i) == 37u8 && i + 2u64 < s.len() {
+            let code = s[i + 1u64..i + 3u64].clone()
+            if code == "25" { out = "${out}%"; i = i + 3u64; continue }
+            if code == "09" { out = "${out}\t"; i = i + 3u64; continue }
+            if code == "0A" || code == "0a" { out = "${out}\n"; i = i + 3u64; continue }
+            if code == "0D" || code == "0d" { out = "${out}\r"; i = i + 3u64; continue }
+        }
+        out = "${out}${s[i..i + 1u64].clone()}"
+        i = i + 1u64
+    }
+    out
+}
+
+fn dscan_parse_u64(s: str) -> u64 {
+    let t = s.trim()
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        let b = std.text.byte(t, i)
+        if b < 48u8 || b > 57u8 { return 0 }
+        n = n * 10u64 + (b - 48u8).to_u64()
+        i = i + 1u64
+    }
+    n
+}
+
+fn dscan_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") { out.push(line.clone()) }
+    out
+}
+
+fn dscan_tabs(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in s.split("\t") { out.push(part.clone()) }
+    out
+}
+
+pub struct DscanRequest {
+    pub app: AppEntry,
+    pub tier: u8,
+    pub removal_done: bool,
+}
+
+/// Request file: header (tier, removal_done), then one AppEntry field
+/// per line in declaration order (bools as 0/1, size decimal).
+pub fn encode_dscan_request(app: AppEntry, tier: u8, removal_done: bool) -> str {
+    let rd = if removal_done { "1" } else { "0" }
+    let sys = if app.system_component { "1" } else { "0" }
+    let msi = if app.msi { "1" } else { "0" }
+    let out = "BLEEDDSCAN1\t${tier}\t$rd\n$sys\n${dscan_escape(app.name)}\n${dscan_escape(app.publisher)}\n${dscan_escape(app.version)}\n${dscan_escape(app.install_location)}\n${dscan_escape(app.display_icon)}\n${dscan_escape(app.uninstall_string)}\n${dscan_escape(app.quiet_uninstall)}\n$msi\n${dscan_escape(app.source)}\n${app.size_bytes}\n${dscan_escape(app.install_date)}\n"
+    out
+}
+
+pub fn parse_dscan_request(text: str) -> Option<DscanRequest> {
+    let lines = dscan_lines(text)
+    if lines.len() < 13u64 { return Option.None }
+    let head = dscan_tabs(lines[0].clone())
+    if head.len() < 3u64 || head[0].clone() != "BLEEDDSCAN1" { return Option.None }
+    let tier = dscan_parse_u64(head[1].clone())
+    if tier > 255u64 { return Option.None }
+    let app = AppEntry {
+        system_component: lines[1].clone().trim() == "1",
+        name: dscan_unescape(lines[2].clone()),
+        publisher: dscan_unescape(lines[3].clone()),
+        version: dscan_unescape(lines[4].clone()),
+        install_location: dscan_unescape(lines[5].clone()),
+        display_icon: dscan_unescape(lines[6].clone()),
+        uninstall_string: dscan_unescape(lines[7].clone()),
+        quiet_uninstall: dscan_unescape(lines[8].clone()),
+        msi: lines[9].clone().trim() == "1",
+        source: dscan_unescape(lines[10].clone()),
+        size_bytes: dscan_parse_u64(lines[11].clone()),
+        install_date: dscan_unescape(lines[12].clone()),
+    }
+    Option.Some(DscanRequest { app, tier: tier.to_u8(), removal_done: head[2].clone().trim() == "1" })
+}
+
+test "depth scan continuations queue without retarget loss" {
+    let s = empty_state()
+    push_dscan_cont(mut s, 3u8)
+    push_dscan_cont(mut s, 3u8)
+    push_dscan_cont(mut s, 0u8)
+    push_dscan_cont(mut s, 5u8)
+    assert s.depth_scan_conts.len() == 2u64
+    assert s.depth_scan_conts[0] == 3u8
+    assert s.depth_scan_conts[1] == 5u8
+}
+
+pub fn finding_kind_code(k: FindingKind) -> u64 {
+    match k {
+        FindingKind.App => 0u64,
+        FindingKind.InstallDir => 1u64,
+        FindingKind.Shortcut => 2u64,
+        FindingKind.Registry => 3u64,
+        FindingKind.File => 4u64,
+        FindingKind.Service => 5u64,
+        FindingKind.Task => 6u64,
+        FindingKind.Msi => 7u64,
+    }
+}
+
+pub fn finding_kind_from_code(c: u64) -> FindingKind {
+    if c == 1u64 { return FindingKind.InstallDir }
+    if c == 2u64 { return FindingKind.Shortcut }
+    if c == 3u64 { return FindingKind.Registry }
+    if c == 4u64 { return FindingKind.File }
+    if c == 5u64 { return FindingKind.Service }
+    if c == 6u64 { return FindingKind.Task }
+    if c == 7u64 { return FindingKind.Msi }
+    FindingKind.App
+}
+
+pub fn risk_code(r: Risk) -> u64 {
+    match r {
+        Risk.Safe => 0u64,
+        Risk.Moderate => 1u64,
+        Risk.Aggressive => 2u64,
+    }
+}
+
+pub fn risk_from_code(c: u64) -> Risk {
+    if c == 1u64 { return Risk.Moderate }
+    if c == 2u64 { return Risk.Aggressive }
+    Risk.Safe
+}
+
+pub fn confidence_code(c: Confidence) -> u64 {
+    match c {
+        Confidence.Verified => 0u64,
+        Confidence.Likely => 1u64,
+        Confidence.Possible => 2u64,
+    }
+}
+
+pub fn confidence_from_code(c: u64) -> Confidence {
+    if c == 1u64 { return Confidence.Likely }
+    if c == 2u64 { return Confidence.Possible }
+    Confidence.Verified
+}
+
+/// Result file: header (finding count, elapsed ms, surfaces, error
+/// count), then escaped error lines, then one TSV finding per line
+/// (name, kind code, path, evidence, risk code, confidence code).
+pub fn encode_dscan_result(findings: Vec<Finding>, elapsed_ms: u64, surfaces: u64, errors: Vec<str>) -> str {
+    let out = "BLEEDDSCAN1\t${findings.len()}\t$elapsed_ms\t$surfaces\t${errors.len()}\n"
+    for e in errors { out = "${out}${dscan_escape(e)}\n" }
+    for f in findings {
+        out = "${out}${dscan_escape(f.name)}\t${finding_kind_code(f.kind)}\t${dscan_escape(f.path)}\t${dscan_escape(f.evidence)}\t${risk_code(f.risk)}\t${confidence_code(f.confidence)}\n"
+    }
+    out
+}
+
+pub fn parse_dscan_result(text: str) -> Option<DepthScanResult> {
+    let lines = dscan_lines(text)
+    if lines.len() == 0u64 { return Option.None }
+    let head = dscan_tabs(lines[0].clone())
+    if head.len() < 5u64 || head[0].clone() != "BLEEDDSCAN1" { return Option.None }
+    let count = dscan_parse_u64(head[1].clone())
+    let elapsed_ms = dscan_parse_u64(head[2].clone())
+    let surfaces = dscan_parse_u64(head[3].clone())
+    let err_count = dscan_parse_u64(head[4].clone())
+    if lines.len() < 1u64 + err_count + count { return Option.None }
+    let errors: Vec<str> = []
+    let e: u64 = 0
+    while e < err_count { errors.push(dscan_unescape(lines[1u64 + e].clone())); e = e + 1u64 }
+    let findings: Vec<Finding> = []
+    let i: u64 = 0
+    while i < count {
+        let parts = dscan_tabs(lines[1u64 + err_count + i].clone())
+        if parts.len() < 6u64 { return Option.None }
+        findings.push(Finding {
+            name: dscan_unescape(parts[0].clone()),
+            kind: finding_kind_from_code(dscan_parse_u64(parts[1].clone())),
+            path: dscan_unescape(parts[2].clone()),
+            evidence: dscan_unescape(parts[3].clone()),
+            risk: risk_from_code(dscan_parse_u64(parts[4].clone())),
+            confidence: confidence_from_code(dscan_parse_u64(parts[5].clone())),
+        })
+        i = i + 1u64
+    }
+    Option.Some(DepthScanResult { findings, elapsed_ms, surfaces, errors })
+}
+
+const NO_IX: u64 = 4294967295u64
+pub const PHASE_REMOVING: u8 = 0u8
+pub const PHASE_FINDINGS: u8 = 1u8
+pub const PHASE_REMOVED: u8 = 2u8
+
+/// Folder nodes with more child files than this start collapsed; smaller ones start expanded.
+pub const TREE_FANOUT: u64 = 8u64
+const GROUP_FOLDERS: u8 = 0u8
+const GROUP_COUNT: u64 = 5u64
+
+// Node families match ui.blood step3_family_*: 1 Shortcut, 2 Registry (incl App Path /
+// App / Msi), 3 Service, 4 Task, 5 Folder, 6 File. Group ids 1..4 equal their family;
+// group 0 (Folders) covers families 5 and 6.
+
+fn trace_display_kind(k: u8) -> str {
+    if k == 1u8 { "Shortcut" }
+    else if k == 2u8 { "Registry" }
+    else if k == 3u8 { "Service" }
+    else if k == 4u8 { "Task" }
+    else if k == 5u8 { "Folder" }
+    else if k == 6u8 { "File" }
+    else if k == 7u8 { "App Path" }
+    else { "Other" }
+}
+
+fn detail_field(detail: str, key: str) -> str {
+    for seg in detail.split(";") {
+        let t = seg.trim()
+        if t.starts_with("${key}=") { return t[key.len() + 1u64..].trim().clone() }
+    }
+    ""
+}
+
+/// Plain-word detail for a trace line (never a bare internal code).
+pub fn plain_trace_detail(kind: u8, detail: str) -> str {
+    let d = detail.trim()
+    if kind == 1u8 {
+        let tg = detail_field(d, "target")
+        if tg.len() > 0u64 && tg != "-" { return "Target: ${tg}" }
+        if d.len() > 0u64 && !d.contains("=") { return "Shortcut in ${d}" }
+        return "Shortcut file"
+    }
+    if kind == 2u8 {
+        let val = detail_field(d, "value")
+        if val.len() > 0u64 {
+            let data = detail_field(d, "data")
+            if data.len() > 0u64 { return "Run value '${val}' starts ${data}" }
+            return "Run value '${val}'"
+        }
+        let exact = detail_field(d, "exact")
+        if exact.len() > 0u64 {
+            let ev = detail_field(d, "evidence")
+            if ev.len() > 0u64 { return "Uninstall entry for ${exact} references ${ev}" }
+            return "Uninstall entry for ${exact}"
+        }
+        let from = detail_field(d, "from")
+        if from.len() > 0u64 {
+            let ev = detail_field(d, "evidence")
+            if ev.len() > 0u64 { return "Uninstall value '${from}' points to ${ev}" }
+            return "Uninstall value '${from}'"
+        }
+        let disp = detail_field(d, "display")
+        if disp.len() > 0u64 { return "Uninstall entry for ${disp}" }
+        if d.len() > 0u64 && !d.contains("=") { return "Registry entry (${d})" }
+        return "Registry entry"
+    }
+    if kind == 7u8 {
+        let tg = detail_field(d, "target")
+        let stem = detail_field(d, "stem")
+        if tg.len() > 0u64 && tg != "-" { return "Target: ${tg}" }
+        if stem.len() > 0u64 { return "App Paths entry for ${stem}" }
+        return "App Paths entry"
+    }
+    if kind == 3u8 {
+        let bin = detail_field(d, "binary")
+        if bin.len() > 0u64 { return "Service binary: ${bin}" }
+        if d.len() > 0u64 && !d.contains("=") { return "Service entry (${d})" }
+        return "Service entry"
+    }
+    if kind == 4u8 {
+        let ex = detail_field(d, "exec")
+        if ex.len() > 0u64 && ex != "-" { return "Runs: ${ex}" }
+        if d.len() > 0u64 && !d.contains("=") { return "Scheduled task (${d})" }
+        return "Scheduled task"
+    }
+    if kind == 5u8 {
+        if d == "install-dir" { return "Install folder" }
+        if d == "exact-name" { return "AppData folder named after the app" }
+        if d == "publisher-nested" { return "AppData folder under its publisher" }
+        if d == "programs-name" { return "Per-user Programs folder" }
+        if d == "vendor-folder" { return "Shortcut folder (removed only when empty)" }
+        if d.len() > 0u64 && !d.contains("=") { return "Folder (${d})" }
+        return "Folder"
+    }
+    if kind == 6u8 {
+        if d == "under-install-dir" { return "Inside install folder" }
+        if d.len() > 0u64 && !d.contains("=") { return "File (${d})" }
+        return "File"
+    }
+    "Matched leftover"
+}
+
+fn plain_depth_evidence(f: Finding) -> str {
+    let ev = f.evidence.trim()
+    let low = ev.lower()
+    if ev.len() == 0u64 || low == "test" { return "Matched by scan" }
+    if low.starts_with("rule ") {
+        let at = ev.find_from(":", 0) ?? std.u64.MAX
+        let id = if at == std.u64.MAX { ev.clone() } else { ev[5u64..at].trim().clone() }
+        return "Matched cleanup rule ${id}"
+    }
+    if low.starts_with("installlocation from ") { return "Registered install location" }
+    if low.starts_with("installlocation for ") { return "Registered install location" }
+    if low.starts_with("exact-name appdata") { return "AppData folder named after the app" }
+    if low == "local application cache" { return "Local app cache" }
+    if low.starts_with("shortcut in ") { return "Shortcut in ${ev[12u64..].trim()}" }
+    if low.starts_with("uninstaller for ") { return "Registered uninstaller" }
+    if low.starts_with("unfinished uninstall") { return "Left behind by an unfinished uninstall" }
+    if low == "uninstall entry still present" { return "Uninstall entry is still registered" }
+    if low == "msi registration still present" { return "MSI registration is still present" }
+    ev.clone()
+}
+
+fn depth_kind_label(k: FindingKind) -> str {
+    match k {
+        FindingKind.InstallDir => "Folder",
+        FindingKind.File => "File",
+        FindingKind.Shortcut => "Shortcut",
+        FindingKind.Registry => "Registry",
+        FindingKind.Service => "Service",
+        FindingKind.Task => "Task",
+        FindingKind.App => "App entry",
+        FindingKind.Msi => "MSI entry",
+    }
+}
+
+fn depth_conf_label(f: Finding) -> str {
+    match f.confidence {
+        Confidence.Verified => "Verified",
+        Confidence.Likely => "Likely",
+        Confidence.Possible => "Possible",
+    }
+}
+
+pub fn group_label(g: u8) -> str {
+    if g == GROUP_FOLDERS { "Folders" }
+    else if g == 1u8 { "Shortcuts" }
+    else if g == 2u8 { "Registry" }
+    else if g == 3u8 { "Services" }
+    else { "Tasks" }
+}
+
+// ---- Unified tree model ----
+
+pub struct TreeNode {
+    pub family: u8
+    pub kind: str
+    pub path: str
+    pub detail: str
+    pub conf_label: str
+    pub hot: bool
+    pub node_id: str
+    pub trace_ix: u64
+    pub depth_ix: u64
+    pub parent: u64
+    pub parent_key: str
+    pub slot: u64,
+}
+
+pub struct TreeGroup {
+    pub id: u8,
+    pub label: str,
+    pub items: Vec<u64>,
+    pub total: u64,
+    pub checked: u64,
+}
+
+pub struct TreeModel {
+    pub nodes: Vec<TreeNode>,
+    pub groups: Vec<TreeGroup>,
+    pub total: u64,
+    pub checked: u64,
+    pub checked_trace: u64,
+    pub checked_depth: u64,
+    pub checked_recyclable: u64,
+    pub hidden_self: u64,
+}
+
+pub fn empty_tree_model() -> TreeModel {
+    TreeModel {
+        nodes: [], groups: [], total: 0u64, checked: 0u64, checked_trace: 0u64,
+        checked_depth: 0u64, checked_recyclable: 0u64, hidden_self: 0u64,
+    }
+}
+
+/// A merged node counts as checked when any backing slot is checked (same union rule
+/// as ui.blood step3_selected_count).
+pub fn node_checked(s: AppState, n: TreeNode) -> bool {
+    if n.trace_ix != NO_IX && n.trace_ix < s.trace_checked.len() && s.trace_checked[n.trace_ix] { return true }
+    if n.depth_ix != NO_IX && n.depth_ix < s.depth_checked.len() && s.depth_checked[n.depth_ix] { return true }
+    false
+}
+
+pub fn tri_state(checked: u64, total: u64) -> u8 {
+    if total == 0u64 || checked == 0u64 { 0u8 }
+    else if checked >= total { 2u8 }
+    else { 1u8 }
+}
+
+pub fn tri_glyph(state: u8) -> str {
+    if state == 2u8 { "✓" } else if state == 1u8 { "–" } else { "" }
+}
+
+fn folder_parent_key(path: str) -> str {
+    step3_node_id_family(5u8, parent_dir(norm_path(path)))
+}
+
+pub fn build_tree(s: AppState) -> TreeModel {
+    let nodes: Vec<TreeNode> = []
+    let index: std.Map<str, u64> = std.Map.new()
+    let hidden_self = 0u64
+
+    // Trace lines: visible rows only (self artifacts keep their slot, never render).
+    let ti = 0u64
+    while ti < s.trace_lines.len() {
+        let line = s.trace_lines[ti]
+        let k = trace_line_kind(line)
+        if !trace_line_visible(line) {
+            if trace_line_self_artifact(line) { hidden_self = hidden_self + 1u64 }
+            ti = ti + 1u64
+            continue
+        }
+        let id = step3_node_id_trace(line)
+        if id.len() == 0u64 || index.contains(id.clone()) { ti = ti + 1u64; continue }
+        let cols = line.split("\t")
+        let conf = if cols.len() >= 2u64 { trace_byte(cols[1].trim()) } else { 0u8 }
+        let path = trace_line_path(line)
+        let detail = if cols.len() >= 4u64 { cols[3].trim().clone() } else { "" }
+        let fam = step3_family_trace_kind(k)
+        let parent_key = ""
+        if fam == 6u8 { parent_key = folder_parent_key(path.clone()) }
+        index.insert(id.clone(), nodes.len())
+        nodes.push(TreeNode {
+            family: fam,
+            kind: trace_display_kind(k).clone(),
+            path: path.clone(),
+            detail: plain_trace_detail(k, detail),
+            conf_label: trace_conf_name(conf).clone(),
+            hot: conf == 0u8,
+            node_id: id.clone(),
+            trace_ix: ti,
+            depth_ix: NO_IX,
+            parent: NO_IX,
+            parent_key: parent_key.clone(),
+            slot: NO_IX,
+        })
+        ti = ti + 1u64
+    }
+
+    // Depth findings: merge onto the same canonical node when both sources saw it.
+    let di = 0u64
+    while di < s.depth_findings.len() {
+        let f = s.depth_findings[di]
+        let id = step3_node_id_finding(f)
+        let fam = step3_family_finding_kind(f.kind)
+        let dt = plain_depth_evidence(f)
+        let cl = depth_conf_label(f)
+        let hot = f.risk is Risk.Aggressive || f.confidence is Confidence.Possible
+        match index.lookup(id.clone()) {
+            .Some(ix) => {
+                let cur = nodes[ix]
+                cur.depth_ix = di
+                if dt.len() > 0u64 { cur.detail = dt.clone() }
+                cur.conf_label = cl.clone()
+                cur.hot = hot
+                nodes[ix] = cur
+            }
+            .None => {
+                let parent_key = ""
+                if fam == 6u8 { parent_key = folder_parent_key(f.path.trim()) }
+                index.insert(id.clone(), nodes.len())
+                nodes.push(TreeNode {
+                    family: fam,
+                    kind: depth_kind_label(f.kind).clone(),
+                    path: f.path.trim().clone(),
+                    detail: dt.clone(),
+                    conf_label: cl.clone(),
+                    hot,
+                    node_id: id.clone(),
+                    trace_ix: NO_IX,
+                    depth_ix: di,
+                    parent: NO_IX,
+                    parent_key: parent_key.clone(),
+                    slot: NO_IX,
+                })
+            }
+        }
+        di = di + 1u64
+    }
+
+    // Folder slots + lookup for nesting child files.
+    let folders: std.Map<str, u64> = std.Map.new()
+    let slot_n = 0u64
+    let ni = 0u64
+    while ni < nodes.len() {
+        let n = nodes[ni].clone()
+        if n.family == 5u8 {
+            folders.insert(n.node_id.clone(), ni)
+            n.slot = slot_n
+            slot_n = slot_n + 1u64
+            nodes[ni] = n
+        }
+        ni = ni + 1u64
+    }
+    ni = 0
+    while ni < nodes.len() {
+        let n = nodes[ni].clone()
+        if n.family == 6u8 && n.parent_key.len() > 0u64 {
+            match folders.lookup(n.parent_key.clone()) {
+                .Some(fx) => { n.parent = fx; nodes[ni] = n }
+                .None => {}
+            }
+        }
+        ni = ni + 1u64
+    }
+
+    // Fixed-order groups with totals and checked counts.
+    let groups: Vec<TreeGroup> = []
+    let total = 0u64
+    let checked = 0u64
+    let g = 0u64
+    while g < GROUP_COUNT {
+        let items: Vec<u64> = []
+        let i = 0u64
+        while i < nodes.len() {
+            let n = nodes[i]
+            if g == 0u64 {
+                if n.family == 5u8 || (n.family == 6u8 && n.parent == NO_IX) { items.push(i) }
+            } else if n.family == g.to_u8() {
+                items.push(i)
+            }
+            i = i + 1u64
+        }
+        let gtotal = 0u64
+        let gchecked = 0u64
+        for r in items {
+            let rn = nodes[r]
+            gtotal = gtotal + 1u64
+            if node_checked(s, rn) { gchecked = gchecked + 1u64 }
+            if rn.family == 5u8 {
+                let ci = 0u64
+                while ci < nodes.len() {
+                    if nodes[ci].parent == r {
+                        gtotal = gtotal + 1u64
+                        if node_checked(s, nodes[ci]) { gchecked = gchecked + 1u64 }
+                    }
+                    ci = ci + 1u64
+                }
+            }
+        }
+        total = total + gtotal
+        checked = checked + gchecked
+        groups.push(TreeGroup { id: g.to_u8(), label: group_label(g.to_u8()).clone(), items, total: gtotal, checked: gchecked })
+        g = g + 1u64
+    }
+
+    let checked_trace = 0u64
+    let checked_depth = 0u64
+    let k = 0u64
+    while k < nodes.len() {
+        let n = nodes[k]
+        if node_checked(s, n) {
+            if n.trace_ix != NO_IX { checked_trace = checked_trace + 1u64 }
+            if n.depth_ix != NO_IX { checked_depth = checked_depth + 1u64 }
+        }
+        k = k + 1u64
+    }
+    let checked_recyclable = 0u64
+    for ix in s.recyclable {
+        if ix < s.depth_checked.len() && s.depth_checked[ix] { checked_recyclable = checked_recyclable + 1u64 }
+    }
+
+    TreeModel {
+        nodes, groups, total, checked, checked_trace, checked_depth, checked_recyclable, hidden_self,
+    }
+}
+
+priv fn tree_group_next_on(s: AppState, group: u8) -> bool {
+    tree_group_state(s, group) != 2u8
+}
+
+/// Tri-state of a top-level group (0..4) or one folder subtree (16 + collapse slot).
+priv fn tree_group_state(s: AppState, group: u8) -> u8 {
+    let m = build_tree(s)
+    if group < GROUP_COUNT.to_u8() {
+        let gi = group.to_u64()
+        if gi < m.groups.len() {
+            let g = m.groups[gi].clone()
+            return tri_state(g.checked, g.total)
+        }
+        return 0u8
+    }
+    if group >= 16u8 {
+        let slot = (group - 16u8).to_u64()
+        let total = 0u64
+        let checked = 0u64
+        let ni = 0u64
+        while ni < m.nodes.len() {
+            let n = m.nodes[ni]
+            if n.family == 5u8 && n.slot == slot {
+                total = total + 1u64
+                if node_checked(s, n) { checked = checked + 1u64 }
+                let ci = 0u64
+                while ci < m.nodes.len() {
+                    if m.nodes[ci].parent == ni {
+                        total = total + 1u64
+                        if node_checked(s, m.nodes[ci]) { checked = checked + 1u64 }
+                    }
+                    ci = ci + 1u64
+                }
+            }
+            ni = ni + 1u64
+        }
+        return tri_state(checked, total)
+    }
+    0u8
+}
+
+priv fn set_node_checked(mut s: AppState, n: TreeNode, on: bool) -> bool {
+    let changed = false
+    if n.trace_ix != NO_IX && n.trace_ix < s.trace_checked.len() {
+        if s.trace_checked[n.trace_ix] != on { s.trace_checked[n.trace_ix] = on; changed = true }
+    }
+    if n.depth_ix != NO_IX && n.depth_ix < s.depth_checked.len() {
+        if s.depth_checked[n.depth_ix] != on { s.depth_checked[n.depth_ix] = on; changed = true }
+    }
+    changed
+}
+
+/// Pure cascade rule: set every checkbox covered by `group` to `on`.
+/// group 0 = Folders (families 5+6), 1..4 = Shortcuts/Registry/Services/Tasks,
+/// 16 + slot = one folder node and its child files. Returns true when a slot changed.
+priv fn tree_set_group(mut s: AppState, group: u8, on: bool) -> bool {
+    let m = build_tree(s)
+    let changed = false
+    if group < GROUP_COUNT.to_u8() {
+        let gi = group.to_u64()
+        if gi < m.groups.len() {
+            let g = m.groups[gi].clone()
+            for r in g.items {
+                if set_node_checked(mut s, m.nodes[r], on) { changed = true }
+                if m.nodes[r].family == 5u8 {
+                    let ci = 0u64
+                    while ci < m.nodes.len() {
+                        if m.nodes[ci].parent == r {
+                            if set_node_checked(mut s, m.nodes[ci], on) { changed = true }
+                        }
+                        ci = ci + 1u64
+                    }
+                }
+            }
+        }
+    } else if group >= 16u8 {
+        let slot = (group - 16u8).to_u64()
+        let ni = 0u64
+        while ni < m.nodes.len() {
+            let n = m.nodes[ni]
+            if n.family == 5u8 && n.slot == slot {
+                if set_node_checked(mut s, n, on) { changed = true }
+                let ci = 0u64
+                while ci < m.nodes.len() {
+                    if m.nodes[ci].parent == ni {
+                        if set_node_checked(mut s, m.nodes[ci], on) { changed = true }
+                    }
+                    ci = ci + 1u64
+                }
+            }
+            ni = ni + 1u64
+        }
+    }
+    changed
+}
+
+// ---- Unified wording (pure, tested; the view renders these exact strings) ----
+
+pub fn tree_headline(total: u64, checked: u64) -> (str, str) {
+    if total == 0u64 { return ("Nothing found", "No leftover items remain.") }
+    let noun = if total == 1u64 { "item" } else { "items" }
+    let state = if checked >= total { "all selected" }
+        else if checked == 0u64 { "none selected" }
+        else { "${fmt_int(checked)} selected".clone() }
+    ("Leftovers found", "Found ${fmt_int(total)} ${noun} to check — ${state}. Uncheck anything you want to keep.")
+}
+
+pub fn tree_counter_label(checked: u64) -> str {
+    "${fmt_int(checked)} selected"
+}
+
+pub fn tree_clean_label(checked: u64) -> str {
+    "Delete selected (${fmt_int(checked)})"
+}
+
+pub fn tree_clean_busy_label(s: AppState) -> str {
+    "Deleting… ${fmt_int(s.clean_done_items)}/${fmt_int(s.clean_total)}"
+}
+
+pub fn tree_clean_caption() -> str {
+    "Delete selected sends files, folders and shortcuts to the Recycle Bin and backs up registry entries first."
+}
+
+pub fn tree_clean_caption2() -> str {
+    "Services are stopped and removed; scheduled tasks are deleted."
+}
+
+pub fn tree_clean_msg(s: AppState, m: TreeModel) -> UiMsg {
+    if m.checked_trace > 0u64 { return UiMsg.CleanTrace }
+    if m.checked_recyclable > 0u64 { return UiMsg.CleanTrace }
+    UiMsg.OwnedClean
+}
+
+/// Single bulk message for the whole tree; its handler applies `on`
+/// to both the trace and depth lists.
+pub fn bulk_select_msg(s: AppState, on: bool) -> UiMsg {
+    UiMsg.TraceSelectAll { on }
+}
+
+/// Merged-node checkbox click: set both backing slots to the target state.
+pub fn node_toggle_msg(s: AppState, n: TreeNode) -> UiMsg {
+    let tix = if n.trace_ix == NO_IX { std.u64.MAX } else { n.trace_ix }
+    let dix = if n.depth_ix == NO_IX { std.u64.MAX } else { n.depth_ix }
+    UiMsg.Step3ToggleNode { trace_ix: tix, depth_ix: dix, on: !node_checked(s, n) }
+}
+
+pub fn folder_detail(base: str, kids: u64) -> str {
+    if kids == 0u64 { return base.clone() }
+    let noun = if kids == 1u64 { "file" } else { "files" }
+    "${base} · ${fmt_int(kids)} ${noun} inside"
+}
+
+/// Full path split across at most two lines at backslash boundaries; never hides the
+/// start of the path, and only the tail of an extremely long remainder is ellipsized.
+pub fn wrap_path_lines(path: str, max_chars: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let p = path.clone()
+    let cap = if max_chars < 12u64 { 12u64 } else { max_chars }
+    if p.len() <= cap {
+        out.push(p)
+        return out
+    }
+    let cut = 0u64
+    let i = 0u64
+    while i < cap && i < p.len() {
+        if std.text.byte(p, i) == 92u8 { cut = i + 1u64 }
+        i = i + 1u64
+    }
+    if cut == 0u64 || cut >= p.len() {
+        out.push(ui_clip_tail(p, cap))
+        return out
+    }
+    out.push(p[0..cut].clone())
+    out.push(ui_clip_tail(p[cut..].clone(), cap))
+    out
+}
+
+// ---- Phase detection ----
+
+pub fn depth_phase(s: AppState) -> u8 {
+    if s.depth_step >= 4u8 { return PHASE_REMOVED }
+    if s.depth_step == 3u8 {
+        if s.depth_scanning || !s.depth_scanned { return PHASE_REMOVING }
+        let m = build_tree(s)
+        if m.total > 0u64 { return PHASE_FINDINGS }
+        if s.removal_done { return PHASE_REMOVED }
+        return PHASE_REMOVING
+    }
+    PHASE_REMOVING
+}
+
+pub fn depth_top_tag(s: AppState) -> str {
+    let ph = depth_phase(s)
+    if ph == PHASE_FINDINGS { return "Review leftovers" }
+    if ph == PHASE_REMOVED { return "Removed" }
+    if s.launch_pending || s.launch_running { return "Starting" }
+    if s.depth_step == 1u8 && !s.depth_native && s.force_result < 0 && s.force_result != -25 { return "Attention" }
+    if s.depth_step == 1u8 && (s.force_result != -25 || s.depth_native) {
+        if s.depth_native && s.native_ready != 1 { return "Unavailable" }
+        return "Ready"
+    }
+    "Removing"
+}
+
+// ---- Shared chrome primitives ----
+
+fn step_band(mut v: ui.View<UiMsg>, title: str, sub: str) {
+    let band = v.style(ui.Style {
+        bg: .Some(PANEL),
+        border: .Some(LINE),
+        border_w: 1.0,
+        pad: ui.Insets.xy(10.0, 7.0),
+        radius: 3.0,
+        ..ui.Style.plain()
+    })
+    v.col("step-band", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: band }) { mut v =>
+        txt(mut v, "step-title", title, 14.0, ui.FACE_SEMIBOLD, CREAM)
+        txt(mut v, "step-sub", sub, 11.0, ui.FACE_REGULAR, MAUVE)
+    }
+}
+
+fn checkbox_tri(mut v: ui.View<UiMsg>, key: str, state: u8, msg: Option<UiMsg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(if state == 2u8 { DEEPRED } else { VOID }),
+        hover_bg: .Some(TILE),
+        border: .Some(if state == 0u8 { LINE2 } else { BLOOD }),
+        border_w: 1.0,
+        radius: 2.0,
+        ..ui.Style.plain()
+    })
+    v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        match msg {
+            .Some(m) => { v.on_click(m.clone()) }
+            .None => {}
+        }
+        let glyph = tri_glyph(state)
+        if glyph.len() > 0u64 {
+            txt(mut v, "mark", glyph.clone(), 11.0, ui.FACE_BOLD, if state == 2u8 { CREAM } else { PALE })
+        }
+    }
+}
+
+// ---- Phase A: removing ----
+
+pub fn phase_a_title(s: AppState, a: AppEntry) -> str {
+    let name = a.name.clone()
+    if s.depth_step == 1u8 {
+        if s.force_result == -25 { return "Close ${name} to continue" }
+        if s.depth_native { return "Uninstall ${name}" }
+        return "Force remove ${name}"
+    }
+    if s.reboot_needed { return "Restart required to finish removing ${name}" }
+    if s.depth_native { return "Uninstalling ${name}…" }
+    "Force removing ${name}…"
+}
+
+pub fn phase_a_status(s: AppState, a: AppEntry) -> str {
+    if s.reboot_needed { return "Restart Windows, then reopen Bleed to verify the removal." }
+    if s.depth_step == 2u8 {
+        if s.depth_note.len() > 0u64 { return s.depth_note.clone() }
+        if s.depth_native { return "Running the uninstaller and checking for leftovers…" }
+        return "Removing the program and checking for leftovers…"
+    }
+    if s.force_result == -25 { return "Save your work, then close the app to continue." }
+    if s.depth_note.len() > 0u64 { return s.depth_note.clone() }
+    if s.depth_native { return "Runs the registered uninstaller, then checks for leftovers automatically." }
+    "Removes the program and checks for leftovers in one pass."
+}
+
+/// Footer primary in Phase A: (label, disabled). The standard action's
+/// enablement derives from current validation (native_ready, refreshed by
+/// the recheck tick and cleared on launch failure) plus live state: while
+/// a launch is pending/running, after hand-off, or once removal is done
+/// the button is disabled — never a live offer for a gone app.
+pub fn phase_a_action(s: AppState, a: AppEntry) -> (str, bool) {
+    if s.force_result == -25 && !s.depth_native {
+        return ("Close app", s.depth_hwnd == 0u64)
+    }
+    if s.depth_native {
+        if s.native_ready != 1 { return ("Uninstall unavailable", true) }
+        if s.removal_done || s.handed_off || s.launch_pending || s.launch_running || s.launch_failed || s.force_busy {
+            return ("Uninstall now", true)
+        }
+        return ("Uninstall now", false)
+    }
+    if s.force_busy || s.finalizing || s.removal_done || s.handed_off || s.launch_pending || s.launch_running {
+        return ("Force removal running…", true)
+    }
+    ("Force remove now", false)
+}
+
+fn can_schedule_delete(s: AppState, a: AppEntry) -> bool {
+    if s.depth_step != 1u8 || s.depth_native { return false }
+    if s.force_result != -19 && s.force_result != -17 { return false }
+    s.depth_resolvable
+}
+
+/// Finalize progress as a percentage (0 when nothing is being counted).
+pub fn finalize_percent(s: AppState) -> u64 {
+    if s.finalize_total == 0u64 { return 0 }
+    if s.finalize_done >= s.finalize_total { return 100 }
+    s.finalize_done * 100u64 / s.finalize_total
+}
+
+/// Phase-A bar width in points: 0 when idle, an indeterminate marker while
+/// force is busy, and the real finalize fraction while finalizing.
+pub fn phase_a_progress_width(s: AppState, track: f32) -> f32 {
+    if s.finalizing {
+        let pct = finalize_percent(s)
+        let w = track * pct.to_f32() / 100.0
+        if w < 24.0 && s.finalize_total > 0u64 { 24.0 } else { w }
+    } else if s.force_busy { track / 3.0 } else { 0.0 }
+}
+
+fn step_removing(mut v: ui.View<UiMsg>, s: AppState, a: AppEntry, w: f32) {
+    let title = phase_a_title(s, a)
+    let status = phase_a_status(s, a)
+    let band = v.style(ui.Style {
+        bg: .Some(PANEL), border: .Some(LINE), border_w: 1.0,
+        pad: ui.Insets.xy(12.0, 10.0), radius: 3.0, ..ui.Style.plain()
+    })
+    v.col("phase-a", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: band }) { mut v =>
+        txt(mut v, "a-title", clip_to_px(mut v, title, w - 64.0, 16.0, ui.FACE_SEMIBOLD, false), 16.0, ui.FACE_SEMIBOLD, CREAM)
+        v.row("a-progress", ui.Box { w: .Fill, h: .Fixed(3.0), gap: 0.0 }) { mut v =>
+            let on = v.style(ui.Style { bg: .Some(BLOOD), ..ui.Style.plain() })
+            let off = v.style(ui.Style { bg: .Some(LINE), ..ui.Style.plain() })
+            let max_pw = w - 64.0
+            let pw = phase_a_progress_width(s, max_pw)
+            let on_w = if pw < max_pw { pw } else { max_pw }
+            v.rect("a-progress-on", ui.Box { w: .Fixed(on_w), h: .Fixed(3.0), style: on })
+            v.rect("a-progress-off", ui.Box { w: .Fill, h: .Fixed(3.0), style: off })
+        }
+        txt(mut v, "a-status", clip_to_px(mut v, status, w - 64.0, 11.5, ui.FACE_REGULAR, false), 11.5, ui.FACE_REGULAR, PALE)
+    }
+    if s.finalizing || s.force_busy {
+        v.row("a-cancel-row", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v =>
+            flat_btn(mut v, "a-cancel", "Stop waiting", .Fixed { pt: 84.0 }, 24.0, 10.5, false, false, UiMsg.BatchCancel)
+        }
+    }
+    let show_links = s.depth_step == 1u8 && (
+        s.force_kill_confirm ||
+        (s.force_result != -25 && s.depth_native && s.native_ready == 1 && !a.msi) ||
+        (s.depth_native && s.native_ready != 1 && s.force_result == 1) ||
+        can_schedule_delete(s, a))
+    if show_links {
+        v.row("a-links", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v =>
+            if s.depth_step == 1u8 && s.force_kill_confirm {
+                flat_btn(mut v, "a-kill", "Force close", .Fixed { pt: 104.0 }, 24.0, 10.5, false, false, UiMsg.ForceKill)
+            }
+            if s.depth_step == 1u8 && s.force_result != -25 && s.depth_native && s.native_ready == 1 && !a.msi {
+                flat_btn(mut v, "a-admin", "Run as admin", .Fixed { pt: 112.0 }, 24.0, 10.5, false, false, UiMsg.DepthNext { admin: true })
+            }
+            if s.depth_step == 1u8 && s.depth_native && s.native_ready != 1 && s.force_result == 1 {
+                flat_btn(mut v, "a-use-force", "Use Force removal instead", .Fixed { pt: 172.0 }, 24.0, 10.5, false, false, UiMsg.DepthPrepareChoice { native: false })
+            }
+            if can_schedule_delete(s, a) {
+                flat_btn(mut v, "a-sched", if s.sched_delete_confirm { "Confirm schedule" } else { "Schedule deletion on restart" }, .Fixed { pt: 196.0 }, 24.0, 10.5, false, false, UiMsg.ScheduleDelete)
+            }
+        }
+    }
+}
+
+// ---- Phase B: findings tree ----
+
+fn tree_toolbar(mut v: ui.View<UiMsg>, s: AppState, m: TreeModel) {
+    let toolbar = v.style(ui.Style {
+        bg: .Some(TILE), border: .Some(LINE), border_w: 1.0,
+        pad: ui.Insets.xy(6.0, 4.0), ..ui.Style.plain()
+    })
+    let picked = step3_selected_count(s)
+    v.row("lo-tools", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 6.0, align: .Center, style: toolbar }) { mut v =>
+        // ONE selection pair for the whole tree (trace lines + depth findings together).
+        flat_btn(mut v, "sel-all", "Select all", ui.Sizing.Fixed { pt: 80.0 }, 24.0, 10.5, false, m.total == 0u64, bulk_select_msg(s, true))
+        flat_btn(mut v, "sel-none", "Deselect all", ui.Sizing.Fixed { pt: 92.0 }, 24.0, 10.5, false, picked == 0u64, bulk_select_msg(s, false))
+        flat_btn(mut v, "lo-scan", "Scan again", ui.Sizing.Fixed { pt: 84.0 }, 24.0, 10.5, false, s.cleaning || s.finalizing || s.depth_scanning, UiMsg.DepthScan)
+        v.spacer("lo-tool-space", ui.Sizing.Fill, ui.Sizing.Hug)
+        txt(mut v, "picked", tree_counter_label(picked), 10.5, ui.FACE_MEDIUM, PALE)
+    }
+}
+
+fn tree_caption(mut v: ui.View<UiMsg>, s: AppState, w: f32) {
+    let cap = v.style(ui.Style {
+        bg: .Some(TILE), border: .Some(LINE), border_w: 1.0,
+        pad: ui.Insets.xy(8.0, 5.0), ..ui.Style.plain()
+    })
+    v.col("lo-caption", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: cap }) { mut v =>
+        txt(mut v, "lo-caption-1", clip_to_px(mut v, tree_clean_caption(), w - 56.0, 10.5, ui.FACE_REGULAR, false), 10.5, ui.FACE_REGULAR, PALE)
+        txt(mut v, "lo-caption-2", clip_to_px(mut v, tree_clean_caption2(), w - 56.0, 10.0, ui.FACE_REGULAR, false), 10.0, ui.FACE_REGULAR, MAUVE)
+    }
+    if s.depth_note.len() > 0u64 {
+        let note = v.style(ui.Style {
+            bg: .Some(TILE), border: .Some(LINE2), border_w: 1.0,
+            pad: ui.Insets.xy(8.0, 5.0), ..ui.Style.plain()
+        })
+        v.row("lo-note-box", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, style: note }) { mut v =>
+            txt(mut v, "lo-note", clip_to_px(mut v, s.depth_note, w - 32.0, 10.5, ui.FACE_REGULAR, false), 10.5, ui.FACE_REGULAR, PALE)
+        }
+    }
+}
+
+fn group_header(mut v: ui.View<UiMsg>, g: TreeGroup) {
+    let st = tri_state(g.checked, g.total)
+    let head = v.style(ui.Style {
+        bg: .Some(TILE), border: .Some(LINE), border_w: 1.0,
+        pad: ui.Insets.xy(8.0, 0.0), ..ui.Style.plain()
+    })
+    let gid = g.id
+    // Group ids 1..4 are ui.blood families and cascade live; group 0 (Folders) sends
+    // family 0, which needs ui.blood to mean families 5+6 (see sentinel).
+    let msg = UiMsg.Step3FamilySelectAll { family: gid, on: st != 2u8 }
+    v.row("grp-head-${gid}", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 6.0, align: .Center, style: head }) { mut v =>
+        v.on_click(msg.clone())
+        checkbox_tri(mut v, "grp-chk-${gid}", st, Option.Some(msg.clone()))
+        txt(mut v, "grp-label-${gid}", g.label.clone(), 11.5, ui.FACE_SEMIBOLD, CREAM)
+        txt(mut v, "grp-count-${gid}", "(${fmt_int(g.total)})", 10.5, ui.FACE_TABULAR_MONO, MAUVE)
+    }
+}
+
+fn item_row(mut v: ui.View<UiMsg>, s: AppState, n: TreeNode, ix: u64, indent: bool, w: f32) {
+    let content_w = w - 224.0 - if indent { 18.0 } else { 0.0 }
+    let mono_u = unit_w(mut v, 10.5, ui.FACE_MONO)
+    let max_chars = if content_w > 80.0 { ((content_w - 6.0) / mono_u).to_u64() } else { 16u64 }
+    let lines = wrap_path_lines(n.path.clone(), max_chars)
+    let row_h = 23.0 + lines.len().to_f32() * 15.0
+    let rs = v.style(ui.Style {
+        bg: .Some(VOID), hover_bg: .Some(PANEL), pad: ui.Insets.xy(8.0, 0.0),
+        clip_children: true, ..ui.Style.plain()
+    })
+    let on = node_checked(s, n)
+    let msg = node_toggle_msg(s, n)
+    v.row("tree-row-${ix}", ui.Box { w: .Fill, h: .Fixed(row_h), gap: 6.0, align: .Center, style: rs }) { mut v =>
+        v.on_click(msg.clone())
+        if indent { v.spacer("tree-indent-${ix}", ui.Sizing.Fixed { pt: 18.0 }, ui.Sizing.Hug) }
+        checkbox_tri(mut v, "tree-chk-${ix}", if on { 2u8 } else { 0u8 }, Option.Some(msg.clone()))
+        cell(mut v, "tree-kind-${ix}", n.kind.clone(), ui.Sizing.Fixed { pt: 60.0 }, 9.5, ui.FACE_MONO, MAUVE)
+        v.col("tree-body-${ix}", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let li = 0u64
+            while li < lines.len() {
+                txt(mut v, "tree-path-${ix}-${li}", lines[li].clone(), 10.5, ui.FACE_MONO, PALE)
+                li = li + 1u64
+            }
+            txt(mut v, "tree-detail-${ix}", n.detail.clone(), 10.0, ui.FACE_REGULAR, MAUVE)
+        }
+        cell(mut v, "tree-conf-${ix}", n.conf_label.clone(), ui.Sizing.Fixed { pt: 68.0 }, 9.5, ui.FACE_MEDIUM, if n.hot { BLOOD } else { MAUVE })
+    }
+}
+
+fn folder_row(mut v: ui.View<UiMsg>, s: AppState, n: TreeNode, ix: u64, kids: u64, kids_checked: u64,
+              expanded: bool, slot_ok: bool, w: f32) {
+    let own = if node_checked(s, n) { 1u64 } else { 0u64 }
+    let st = tri_state(own + kids_checked, kids + 1u64)
+    let content_w = w - 242.0
+    let mono_u = unit_w(mut v, 10.5, ui.FACE_MONO)
+    let max_chars = if content_w > 80.0 { ((content_w - 6.0) / mono_u).to_u64() } else { 16u64 }
+    let lines = wrap_path_lines(n.path.clone(), max_chars)
+    let row_h = 23.0 + lines.len().to_f32() * 15.0
+    let rs = v.style(ui.Style {
+        bg: .Some(VOID), hover_bg: .Some(PANEL), pad: ui.Insets.xy(8.0, 0.0),
+        clip_children: true, ..ui.Style.plain()
+    })
+    // Folder checkbox: Step3ToggleId on the folder's canonical id. ui.blood needs to
+    // cascade a "5|" folder id to its child file ids (see sentinel).
+    let msg = UiMsg.Step3ToggleId { id: n.node_id.clone(), on: st != 2u8 }
+    v.row("tree-folder-${ix}", ui.Box { w: .Fill, h: .Fixed(row_h), gap: 6.0, align: .Center, style: rs }) { mut v =>
+        v.on_click(msg.clone())
+        checkbox_tri(mut v, "tree-fchk-${ix}", st, Option.Some(msg.clone()))
+        let caret_st = v.style(ui.Style {
+            bg: .Some(VOID), hover_bg: .Some(TILE), radius: 2.0, ..ui.Style.plain()
+        })
+        v.row("tree-caret-${ix}", ui.Box { w: .Fixed(14.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: caret_st }) { mut v =>
+            if kids > 0u64 && slot_ok { v.on_click(UiMsg.DepthCategory { cat: n.slot.to_u8() }) }
+            if kids > 0u64 { txt(mut v, "glyph", if expanded { "▾" } else { "▸" }, 10.5, ui.FACE_MEDIUM, BLOOD) }
+        }
+        cell(mut v, "tree-kind-${ix}", n.kind.clone(), ui.Sizing.Fixed { pt: 60.0 }, 9.5, ui.FACE_MONO, MAUVE)
+        v.col("tree-body-${ix}", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let li = 0u64
+            while li < lines.len() {
+                txt(mut v, "tree-path-${ix}-${li}", lines[li].clone(), 10.5, ui.FACE_MONO, PALE)
+                li = li + 1u64
+            }
+            txt(mut v, "tree-detail-${ix}", folder_detail(n.detail.clone(), kids), 10.0, ui.FACE_REGULAR, MAUVE)
+        }
+        cell(mut v, "tree-conf-${ix}", n.conf_label.clone(), ui.Sizing.Fixed { pt: 68.0 }, 9.5, ui.FACE_MEDIUM, if n.hot { BLOOD } else { MAUVE })
+    }
+}
+
+fn step_findings(mut v: ui.View<UiMsg>, s: AppState, w: f32, m: TreeModel) {
+    let picked = step3_selected_count(s)
+    let (title, sub) = tree_headline(m.total, picked)
+    step_band(mut v, title, sub)
+    txt(mut v, "leftover-def", "Detected leftovers — what the uninstaller left behind: files, shortcuts, registry entries, services, scheduled tasks.", 10.5, ui.FACE_REGULAR, MAUVE)
+    let g = 0u64
+    while g < GROUP_COUNT {
+        let grp = m.groups[g].clone()
+        if grp.total > 0u64 {
+            group_header(mut v, grp.clone())
+            let ii = 0u64
+            while ii < grp.items.len() {
+                let ix = grp.items[ii]
+                let n = m.nodes[ix].clone()
+                if n.family == 5u8 {
+                    let kids = 0u64
+                    let kids_checked = 0u64
+                    let ci = 0u64
+                    while ci < m.nodes.len() {
+                        if m.nodes[ci].parent == ix {
+                            kids = kids + 1u64
+                            if node_checked(s, m.nodes[ci]) { kids_checked = kids_checked + 1u64 }
+                        }
+                        ci = ci + 1u64
+                    }
+                    let slot_ok = n.slot < s.depth_collapsed.len()
+                    let bit = false
+                    if slot_ok { bit = s.depth_collapsed[n.slot] }
+                    let expanded = (kids <= TREE_FANOUT) != bit
+                    folder_row(mut v, s, n, ix, kids, kids_checked, expanded, slot_ok, w)
+                    if expanded && kids > 0u64 {
+                        let ki = 0u64
+                        while ki < m.nodes.len() {
+                            if m.nodes[ki].parent == ix {
+                                item_row(mut v, s, m.nodes[ki].clone(), ki, true, w)
+                            }
+                            ki = ki + 1u64
+                        }
+                    }
+                } else {
+                    item_row(mut v, s, n, ix, false, w)
+                }
+                ii = ii + 1u64
+            }
+        }
+        g = g + 1u64
+    }
+}
+
+// ---- Phase C: removed summary ----
+
+pub struct FinishSummary {
+    pub heading: str,
+    pub sub: str,
+    pub lines: Vec<str>,
+    pub folder_deleted: bool,
+}
+
+fn finish_summary(s: AppState, a: AppEntry) -> FinishSummary {
+    let reg: u64 = 0
+    let files: u64 = 0
+    let folders: u64 = 0
+    for f in s.depth_findings {
+        if category_of(f.kind) == 0u8 { reg = reg + 1u64 }
+        else if category_of(f.kind) == 1u8 { files = files + 1u64 }
+        else { folders = folders + 1u64 }
+    }
+    let total = s.depth_findings.len()
+    let leftover_line = if total == 0u64 {
+        "Nothing detected — no leftovers left behind."
+    } else {
+        "Possible leftovers still to check: ${fmt_int(total)} (Registry ${fmt_int(reg)}, Files ${fmt_int(files)}, Folders ${fmt_int(folders)})"
+    }
+    let traced_line = "Traced items cleaned: ${fmt_int(s.trace_cleaned)}"
+    if s.removal_done && !s.depth_native {
+        return FinishSummary {
+            heading: "${a.name} removal finished",
+            sub: "Removal is finished.",
+            lines: [
+                "Main folder was sent to the Recycle Bin.",
+                traced_line.clone(),
+                leftover_line.clone(),
+            ],
+            folder_deleted: true,
+        }
+    }
+    if s.removal_done {
+        return FinishSummary {
+            heading: "${a.name} was uninstalled.",
+            sub: "The registered uninstaller finished.",
+            lines: [traced_line.clone(), leftover_line.clone()],
+            folder_deleted: true,
+        }
+    }
+    let note_line = if s.depth_note.len() > 0u64 {
+        "Note: ${s.depth_note}"
+    } else {
+        "Nothing was removed yet."
+    }
+    FinishSummary {
+        heading: "${a.name} was not removed.",
+        sub: "Bleed did not remove this program.",
+        lines: [note_line.clone(), traced_line.clone(), leftover_line.clone()],
+        folder_deleted: false,
+    }
+}
+
+fn step_removed(mut v: ui.View<UiMsg>, s: AppState, a: AppEntry, w: f32) {
+    let fin = finish_summary(s, a)
+    step_band(mut v, fin.heading.clone(), fin.sub.clone())
+    let box_st = v.style(ui.Style {
+        bg: .Some(TILE), border: .Some(LINE), border_w: 1.0,
+        pad: ui.Insets.xy(10.0, 8.0), ..ui.Style.plain()
+    })
+    v.col("finish-box", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: box_st }) { mut v =>
+        let li = 0u64
+        while li < fin.lines.len() {
+            let line = fin.lines[li].clone()
+            let is_next = line.starts_with("Next:")
+            let face = if is_next { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+            let pt = 11.0
+            txt(mut v, "f${li}", clip_to_px(mut v, line.clone(), w - 52.0, pt, face, false), pt, face, if is_next { CREAM } else { PALE })
+            li = li + 1u64
+        }
+    }
+    if s.depth_errors.len() > 0u64 {
+        let ei = 0u64
+        while ei < s.depth_errors.len() && ei < 3u64 {
+            txt(mut v, "finish-err-${ei}", "Skipped: ${s.depth_errors[ei]}", 10.5, ui.FACE_REGULAR, MAUVE)
+            ei = ei + 1u64
+        }
+    }
+}
+
+// ---- Footer, top bar, window ----
+
+fn depth_footer(mut v: ui.View<UiMsg>, s: AppState, a: AppEntry, phase: u8, m: TreeModel) {
+    let bar = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    v.row("depth-footer", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: bar }) { mut v =>
+        if phase == PHASE_REMOVING {
+            flat_btn(mut v, "d-close", "Close", ui.Sizing.Fixed { pt: 72.0 }, 26.0, 11.0, false, s.msi_running, UiMsg.CloseDepth)
+            v.spacer("d-sp", ui.Sizing.Fill, ui.Sizing.Hug)
+            if s.depth_step == 1u8 {
+                let (label, disabled) = phase_a_action(s, a)
+                flat_btn(mut v, "d-start", label.clone(), ui.Sizing.Fixed { pt: 168.0 }, 26.0, 11.0, true, disabled, UiMsg.DepthNext { admin: false })
+            }
+        } else if phase == PHASE_FINDINGS {
+            v.spacer("d-sp", ui.Sizing.Fill, ui.Sizing.Hug)
+            let picked = step3_selected_count(s)
+            let delete_label = if s.cleaning { tree_clean_busy_label(s) } else if s.owned_confirm { "Confirm delete selected (${fmt_int(picked)})" } else { tree_clean_label(picked) }
+            flat_btn(mut v, "d-delete", delete_label, ui.Sizing.Fixed { pt: 156.0 }, 26.0, 11.0, true, s.cleaning || picked == 0u64, tree_clean_msg(s, m))
+            if s.cleaning {
+                flat_btn(mut v, "d-clean-cancel", "Cancel", ui.Sizing.Fixed { pt: 84.0 }, 26.0, 11.0, false, false, UiMsg.BatchCancel)
+            }
+            flat_btn(mut v, "d-close", "Close", ui.Sizing.Fixed { pt: 72.0 }, 26.0, 11.0, false, false, UiMsg.CloseDepth)
+        } else {
+            if s.depth_findings.len() > 0u64 {
+                flat_btn(mut v, "d-review", "Review leftovers", ui.Sizing.Fixed { pt: 128.0 }, 26.0, 11.0, false, false, UiMsg.DepthBack)
+            }
+            v.spacer("d-sp", ui.Sizing.Fill, ui.Sizing.Hug)
+            flat_btn(mut v, "d-close", "Close", ui.Sizing.Fixed { pt: 90.0 }, 26.0, 11.0, true, false, UiMsg.CloseDepth)
+        }
+    }
+    divider(mut v, "depth-footer-rule", LINE)
+}
+
+fn depth_top_bar(mut v: ui.View<UiMsg>, s: AppState) {
+    let bar = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    let sep = v.style(ui.Style { bg: .Some(LINE), ..ui.Style.plain() })
+    v.row("d-topbar", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 0.0, align: .Center, style: bar }) { mut v =>
+        v.row("d-topbar-main", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            app_icon(mut v, "d-bleed-ico", "bleed", 18.0, s.depth_brand)
+            let bst = v.style(ui.Style {
+                color: .Some(CREAM),
+                font: ui.Font.sized(14.0, s.display_face),
+                text_trim: ui.TextTrim.Cap,
+                ..ui.Style.plain()
+            })
+            let clip = v.style(ui.Style { clip_children: true, ..ui.Style.plain() })
+            v.row("d-brand-box", ui.Box { w: .Fixed(58.0), h: .Fixed(26.0), align: .Center, style: clip }) { mut v =>
+                v.text("d-brand", "BLEED", bst)
+            }
+            v.rect("d-sep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: sep })
+            let lbl = v.style(ui.Style { color: .Some(PALE), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), ..ui.Style.plain() })
+            v.text("d-title", if s.depth_native { "Uninstall" } else { "Force removal" }, lbl)
+            v.spacer("d-sp", ui.Sizing.Fill, ui.Sizing.Hug)
+            let tag = v.style(ui.Style { color: .Some(MAUVE), font: ui.Font.sized(10.5, ui.FACE_REGULAR), ..ui.Style.plain() })
+            v.text("d-step-tag", depth_top_tag(s), tag)
+        }
+        caption_buttons(mut v, "cap-depth", 1u8)
+    }
+    divider(mut v, "d-topbar-rule", LINE)
+}
+
+pub fn draw_depth(s: AppState, mut v: ui.View<UiMsg>) {
+    v.key(ui.KeyIn.Escape, ui.Mods {}, UiMsg.CloseDepth)
+    let w = v.width()
+    let root = v.style(ui.Style { bg: .Some(VOID), ..ui.Style.plain() })
+    let .Some(a) = s.depth_app else {
+        v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root }) { mut v =>
+            txt(mut v, "depth-none", "No program selected.", 12.0, ui.FACE_MEDIUM, PALE)
+        }
+        return
+    }
+    let header = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    let phase = depth_phase(s)
+    let m = if phase == PHASE_FINDINGS { build_tree(s) } else { empty_tree_model() }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root }) { mut v =>
+        depth_top_bar(mut v, s)
+        v.row("depth-head", ui.Box { w: .Fill, h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: header }) { mut v =>
+            app_icon(mut v, "depth-tile", a.name, 28.0, s.depth_icon)
+            v.col("depth-title-box", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                txt(mut v, "depth-name", clip_to_px(mut v, a.name, w - 220.0, 15.0, ui.FACE_SEMIBOLD, false), 15.0, ui.FACE_SEMIBOLD, CREAM)
+                let depth_ix = index_of_source(s.apps, a.source)
+                let depth_eff = if depth_ix != std.u64.MAX { effective_size_of(s, depth_ix) } else { 0u64 }
+                let shown_size = if depth_eff > 0u64 { depth_eff } else { a.size_bytes }
+                let sub = if a.publisher.len() > 0u64 { "${a.publisher} · ${size_label(shown_size)}" } else { size_label(shown_size) }
+                txt(mut v, "depth-sub", clip_to_px(mut v, sub, w - 220.0, 10.5, ui.FACE_REGULAR, false), 10.5, ui.FACE_REGULAR, MAUVE)
+            }
+        }
+        divider(mut v, "depth-head-rule", LINE)
+        if phase == PHASE_FINDINGS {
+            tree_toolbar(mut v, s, m)
+            tree_caption(mut v, s, w)
+        }
+        v.scroll("depth-body-${phase}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("depth-content", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                if phase == PHASE_REMOVING {
+                    step_removing(mut v, s, a, w)
+                } else if phase == PHASE_FINDINGS {
+                    step_findings(mut v, s, w, m)
+                } else {
+                    step_removed(mut v, s, a, w)
+                }
+            }
+        }
+        depth_footer(mut v, s, a, phase, m)
+    }
+}
+
+// ---- Test fixtures ----
+
+priv fn finish_sample_app() -> AppEntry {
+    let a = sched_sample_app("TablePlus", "BuiltSoft Pty Ltd")
+    a.version = "27.6.0"
+    a.install_location = "C:\\Program Files\\TablePlus"
+    a
+}
+
+priv fn finish_sample_state(native: bool, done: bool, tag: str) -> AppState {
+    let s = empty_state()
+    s.depth_app = Option.Some(finish_sample_app())
+    s.depth_step = 4u8
+    s.depth_native = native
+    s.removal_done = done
+    s.purge_tag = tag.clone()
+    s.trace_cleaned = 3u64
+    s
+}
+
+priv fn finish_text(f: FinishSummary) -> str {
+    let out = "${f.heading}\n${f.sub}"
+    for l in f.lines { out = "${out}\n${l}" }
+    out
+}
+
+priv fn tp_trace_lines() -> Vec<str> {
+    let lines: Vec<str> = []
+    lines.push("5\t2\tC:\\Program Files\\TablePlus\tinstall-dir")
+    let i = 1u64
+    while i <= 64u64 {
+        lines.push("6\t2\tC:\\Program Files\\TablePlus\\module-${i}.dll\tunder-install-dir")
+        i = i + 1u64
+    }
+    lines.push("1\t2\tC:\\Users\\sample\\Desktop\\TablePlus.lnk\ttarget=C:\\Program Files\\TablePlus\\TablePlus.exe;wd=C:\\Program Files\\TablePlus;conf=owned")
+    lines.push("1\t2\tC:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\TablePlus.lnk\ttarget=C:\\Program Files\\TablePlus\\TablePlus.exe;wd=C:\\Program Files\\TablePlus;conf=owned")
+    lines.push("2\t2\tHKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\tvalue=TablePlus;data=C:\\Program Files\\TablePlus\\TablePlus.exe --autostart")
+    lines
+}
+
+test "depth default checked selects possible tier" {
+    // Loose Desktop/Downloads installers are never findings (user files),
+    // so no Desktop .exe entry appears in depth results anymore.
+    let fs: Vec<Finding> = [
+        tree_finding("App", FindingKind.File, "C:\\a.dat", "ev", Risk.Moderate, Confidence.Verified),
+        tree_finding("App", FindingKind.File, "C:\\b.dat", "ev", Risk.Moderate, Confidence.Possible),
+        tree_finding("App", FindingKind.File, "C:\\c.dat", "ev", Risk.Moderate, Confidence.Likely),
+    ]
+    assert depth_default_checked(fs) == [true, true, true]
+}
+
+test "rescan preserves prior depth checked choices by path" {
+    let old: Vec<Finding> = [
+        tree_finding("App", FindingKind.File, "C:\\a.dat", "ev", Risk.Moderate, Confidence.Verified),
+        tree_finding("App", FindingKind.File, "C:\\b.dat", "ev", Risk.Moderate, Confidence.Possible),
+    ]
+    let new_findings: Vec<Finding> = [
+        tree_finding("App", FindingKind.File, "c:\\B.dat", "ev", Risk.Moderate, Confidence.Possible),
+        tree_finding("App", FindingKind.File, "C:\\new.dat", "ev", Risk.Moderate, Confidence.Likely),
+        tree_finding("App", FindingKind.File, "C:\\a.dat", "ev", Risk.Moderate, Confidence.Verified),
+    ]
+    assert depth_checked_preserved(old, [true, false], new_findings) == [false, true, true]
+}
+
+test "dscan escape roundtrips tabs newlines and percents" {
+    assert dscan_unescape(dscan_escape("a\tb\nc\rd%e")) == "a\tb\nc\rd%e"
+    assert dscan_unescape(dscan_escape("%09 %25 %%")) == "%09 %25 %%"
+    assert dscan_unescape(dscan_escape("")) == ""
+    assert dscan_unescape("plain %zz %2") == "plain %zz %2"
+}
+
+test "dscan request roundtrips app tier and removal flag" {
+    let app = AppEntry {
+        system_component: true,
+        name: "Dummy\tApp %1",
+        publisher: "Acme\nInc",
+        version: "2.0",
+        install_location: "C:\\Program Files\\Dummy App\\",
+        display_icon: "C:\\x\\app.exe,0",
+        uninstall_string: "\"C:\\x\\unins000.exe\" /SILENT",
+        quiet_uninstall: "",
+        msi: false,
+        source: "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Dummy",
+        size_bytes: 1048576u64,
+        install_date: "2026-01-15",
+    }
+    let parsed = parse_dscan_request(encode_dscan_request(app.clone(), 2u8, true))
+    let r = parsed.unwrap_or(DscanRequest { app: app.clone(), tier: 0u8, removal_done: false })
+    assert r.tier == 2u8 && r.removal_done
+    assert r.app.name == app.name && r.app.publisher == app.publisher
+    assert r.app.install_location == app.install_location && r.app.source == app.source
+    assert r.app.uninstall_string == app.uninstall_string && r.app.quiet_uninstall == app.quiet_uninstall
+    assert r.app.size_bytes == 1048576u64 && r.app.install_date == "2026-01-15"
+    assert r.app.system_component && !r.app.msi
+    assert parse_dscan_request("").is_none()
+    assert parse_dscan_request("BLEEDDSCAN1\t1\n").is_none()
+}
+
+test "dscan result roundtrips findings errors and codes" {
+    let findings: Vec<Finding> = [
+        Finding { name: "App", kind: FindingKind.Registry, path: "HKCU\\Software\\App", evidence: "leftover\tkey", risk: Risk.Aggressive, confidence: Confidence.Possible },
+        Finding { name: "App", kind: FindingKind.File, path: "C:\\Users\\me\\AppData\\Local\\App\\x.dat", evidence: "folder", risk: Risk.Safe, confidence: Confidence.Verified },
+        Finding { name: "App", kind: FindingKind.Msi, path: "MSI\\{123}", evidence: "product", risk: Risk.Moderate, confidence: Confidence.Likely },
+    ]
+    let parsed = parse_dscan_result(encode_dscan_result(findings.clone(), 1234u64, 56u64, ["surface failed %09"]))
+    let r = parsed.unwrap_or(DepthScanResult { findings: [], elapsed_ms: 0u64, surfaces: 0u64, errors: [] })
+    assert r.elapsed_ms == 1234u64 && r.surfaces == 56u64
+    assert r.errors == ["surface failed %09"]
+    assert r.findings.len() == 3u64
+    assert r.findings[0].kind == FindingKind.Registry && r.findings[0].evidence == "leftover\tkey"
+    assert r.findings[0].risk == Risk.Aggressive && r.findings[0].confidence == Confidence.Possible
+    assert r.findings[1].kind == FindingKind.File && r.findings[1].path == findings[1].path
+    assert r.findings[2].kind == FindingKind.Msi && r.findings[2].confidence == Confidence.Likely
+    assert parse_dscan_result("").is_none()
+}
+
+priv fn tree_state_traced(removal_done: bool) -> AppState {
+    let s = empty_state()
+    s.depth_app = Option.Some(finish_sample_app())
+    s.depth_step = 3u8
+    s.depth_native = false
+    s.removal_done = removal_done
+    s.depth_scanned = true
+    set_trace_from_report(mut s, std.text.join(tp_trace_lines(), "\n"))
+    s
+}
+
+priv fn tree_finding(name: str, kind: FindingKind, path: str, evidence: str, risk: Risk, conf: Confidence) -> Finding {
+    Finding { name: name.clone(), kind, path: path.clone(), evidence: evidence.clone(), risk, confidence: conf }
+}
+
+priv fn tree_state_leftovers() -> AppState {
+    let s = empty_state()
+    s.depth_app = Option.Some(finish_sample_app())
+    s.depth_step = 3u8
+    s.depth_native = true
+    s.removal_done = true
+    s.depth_scanned = true
+    s.depth_findings = [
+        tree_finding("TablePlus", FindingKind.InstallDir, "C:\\Program Files\\TablePlus", "InstallLocation from HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TablePlus", Risk.Moderate, Confidence.Verified),
+        tree_finding("TablePlus", FindingKind.InstallDir, "C:\\Users\\me\\AppData\\Roaming\\TablePlus", "Exact-name AppData/ProgramData folder for TablePlus", Risk.Moderate, Confidence.Verified),
+        tree_finding("TablePlus", FindingKind.File, "C:\\Users\\me\\AppData\\Roaming\\TablePlus\\cache.dat", "Rule cache_files: C:\\Users\\me\\AppData\\Roaming\\TablePlus\\cache.dat", Risk.Safe, Confidence.Verified),
+        tree_finding("TablePlus", FindingKind.Shortcut, "C:\\Users\\me\\Desktop\\TablePlus.lnk", "Shortcut in C:\\Users\\me\\Desktop", Risk.Moderate, Confidence.Likely),
+        tree_finding("TablePlus", FindingKind.Registry, "HKCU\\Software\\TablePlus\\WinSparkle", "MUI cache: TablePlus", Risk.Moderate, Confidence.Verified),
+        tree_finding("TablePlus", FindingKind.Service, "HKLM\\SYSTEM\\CurrentControlSet\\Services\\TablePlusSvc", "Service registry entry", Risk.Moderate, Confidence.Likely),
+        tree_finding("TablePlus", FindingKind.Task, "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\TablePlusTask", "Scheduled task registry entry", Risk.Moderate, Confidence.Likely),
+    ]
+    let i = 0u64
+    while i < s.depth_findings.len() { s.depth_checked.push(true); i = i + 1u64 }
+    s
+}
+
+priv fn tree_state_both() -> AppState {
+    let s = empty_state()
+    s.depth_app = Option.Some(finish_sample_app())
+    s.depth_step = 3u8
+    s.depth_native = false
+    s.removal_done = false
+    s.depth_scanned = true
+    let lines: Vec<str> = [
+        "5\t2\tC:\\Program Files\\TablePlus\tinstall-dir",
+        "6\t2\tC:\\Program Files\\TablePlus\\a.dll\tunder-install-dir",
+        "6\t2\tC:\\Program Files\\TablePlus\\b.dll\tunder-install-dir",
+        "1\t2\tC:\\Users\\sample\\Desktop\\TablePlus.lnk\ttarget=C:\\Program Files\\TablePlus\\TablePlus.exe;wd=C:\\Program Files\\TablePlus;conf=owned",
+        "2\t2\tHKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\tvalue=TablePlus;data=C:\\Program Files\\TablePlus\\TablePlus.exe",
+    ]
+    set_trace_from_report(mut s, std.text.join(lines, "\n"))
+    s.depth_findings = [
+        tree_finding("TablePlus", FindingKind.InstallDir, "c:/program files/tableplus/", "InstallLocation from HKCU\\Software\\TablePlus", Risk.Moderate, Confidence.Verified),
+        tree_finding("TablePlus", FindingKind.Shortcut, "C:\\Users\\sample\\Desktop\\TablePlus.lnk", "Shortcut in Desktop", Risk.Moderate, Confidence.Likely),
+        tree_finding("TablePlus", FindingKind.Registry, "HKCU\\Software\\TablePlus\\WinSparkle", "MUI cache: TablePlus", Risk.Moderate, Confidence.Verified),
+        tree_finding("TablePlus", FindingKind.Service, "HKLM\\SYSTEM\\CurrentControlSet\\Services\\TablePlusSvc", "Service registry entry", Risk.Moderate, Confidence.Likely),
+    ]
+    let i = 0u64
+    while i < s.depth_findings.len() { s.depth_checked.push(true); i = i + 1u64 }
+    s
+}
+
+priv fn tree_state_empty() -> AppState {
+    let s = empty_state()
+    s.depth_app = Option.Some(finish_sample_app())
+    s.depth_step = 3u8
+    s.depth_native = false
+    s.removal_done = true
+    s.depth_scanned = true
+    s
+}
+
+priv fn revo_depth_draw(s: AppState, mut v: ui.View<UiMsg>) {
+    draw_depth(s, mut v)
+}
+
+priv fn node_count_kids(m: TreeModel, parent: u64) -> u64 {
+    let n = 0u64
+    let i = 0u64
+    while i < m.nodes.len() { if m.nodes[i].parent == parent { n = n + 1u64 }; i = i + 1u64 }
+    n
+}
+
+priv fn first_node(m: TreeModel, family: u8, parent: u64) -> u64 {
+    let i = 0u64
+    while i < m.nodes.len() {
+        if m.nodes[i].family == family && m.nodes[i].parent == parent { return i }
+        i = i + 1u64
+    }
+    NO_IX
+}
+
+priv fn traced_depth_state(lines: Vec<str>) -> AppState {
+    let s = empty_state()
+    s.depth_app = Option.Some(sched_sample_app("Trace Test", "Vendor"))
+    s.depth_step = 3u8
+    s.depth_native = false
+    s.removal_done = true
+    set_trace_from_report(mut s, std.text.join(lines, "\n"))
+    s
+}
+
+// ---- Tests: Phase C summary wording ----
+
+test "finish wording says a finished force removal went to the Recycle Bin" {
+    let a = finish_sample_app()
+    let s = finish_sample_state(false, true, "")
+    let fin = finish_summary(s, a)
+    let text = finish_text(fin)
+    assert fin.folder_deleted
+    assert text.contains("removal finished")
+    assert text.contains("Main folder was sent to the Recycle Bin.")
+}
+
+test "finish wording says no possible leftovers when scan is empty" {
+    let a = finish_sample_app()
+    let s = finish_sample_state(true, true, "")
+    let fin = finish_summary(s, a)
+    let text = finish_text(fin)
+    assert text.contains("was uninstalled.")
+    assert text.contains("Nothing detected")
+    assert !text.contains("Possible leftovers still to check")
+}
+
+test "finish wording says not removed when removal did not finish" {
+    let a = finish_sample_app()
+    let s = finish_sample_state(false, false, "")
+    s.depth_note = "Quarantine failed. Check folder access."
+    let fin = finish_summary(s, a)
+    let text = finish_text(fin)
+    assert text.contains("was not removed.")
+    assert text.contains("Quarantine failed")
+    assert !text.contains("was uninstalled.")
+    assert !text.contains("sent to the Recycle Bin")
+}
+
+// ---- Tests: plain-word details + path wrapping ----
+
+test "trace detail codes become plain words" {
+    assert plain_trace_detail(6u8, "under-install-dir") == "Inside install folder"
+    assert plain_trace_detail(5u8, "install-dir") == "Install folder"
+    assert plain_trace_detail(5u8, "exact-name") == "AppData folder named after the app"
+    assert plain_trace_detail(1u8, "target=C:\\Program Files\\TablePlus\\TablePlus.exe;wd=C:\\Program Files\\TablePlus;conf=owned") == "Target: C:\\Program Files\\TablePlus\\TablePlus.exe"
+    assert plain_trace_detail(2u8, "value=TablePlus;data=C:\\Program Files\\TablePlus\\TablePlus.exe") == "Run value 'TablePlus' starts C:\\Program Files\\TablePlus\\TablePlus.exe"
+    assert plain_trace_detail(2u8, "exact=TablePlus;evidence=C:\\Program Files\\TablePlus") == "Uninstall entry for TablePlus references C:\\Program Files\\TablePlus"
+    assert plain_trace_detail(2u8, "from=InstallLocation;evidence=C:\\Program Files\\TablePlus") == "Uninstall value 'InstallLocation' points to C:\\Program Files\\TablePlus"
+    assert plain_trace_detail(2u8, "display=TablePlus") == "Uninstall entry for TablePlus"
+    assert plain_trace_detail(7u8, "target=C:\\Program Files\\TablePlus\\TablePlus.exe;stem=TablePlus") == "Target: C:\\Program Files\\TablePlus\\TablePlus.exe"
+    assert plain_trace_detail(7u8, "target=-;stem=TablePlus") == "App Paths entry for TablePlus"
+    assert plain_trace_detail(3u8, "binary=C:\\Program Files\\TablePlus\\svc.exe") == "Service binary: C:\\Program Files\\TablePlus\\svc.exe"
+    assert plain_trace_detail(4u8, "exec=C:\\Program Files\\TablePlus\\task.exe") == "Runs: C:\\Program Files\\TablePlus\\task.exe"
+    let s = traced_depth_state([
+        "1\t2\tC:\\Users\\Me\\Desktop\\App.lnk\tDesktop",
+        "2\t1\tHKCU\\Software\\Vendor\\App\tvalue",
+        "5\t2\tC:\\ProgramData\\Vendor\\App\towned",
+    ])
+    let m = build_tree(s)
+    let i = 0u64
+    while i < m.nodes.len() {
+        let d = m.nodes[i].detail.clone()
+        assert !d.contains("under-install-dir")
+        assert !d.contains("target=")
+        assert !d.contains("value=")
+        assert !d.contains("from=")
+        assert !d.contains("exec=")
+        assert !d.contains("binary=")
+        assert !d.contains("exact=")
+        assert !d.contains("display=")
+        assert !d.contains("stem=")
+        i = i + 1u64
+    }
+}
+
+test "long paths keep every character across two lines" {
+    let p = "C:\\Users\\sample\\AppData\\Roaming\\TablePlus\\Start Menu\\TablePlus.lnk"
+    let lines = wrap_path_lines(p.clone(), 44u64)
+    assert lines.len() == 2u64
+    assert lines[0].len() <= 44u64
+    assert lines[1].len() <= 44u64
+    assert lines[0].ends_with("\\")
+    assert std.text.join(lines, "") == p
+    let short = wrap_path_lines("C:\\Program Files\\TablePlus\\TablePlus.exe", 60u64)
+    assert short.len() == 1u64
+    assert short[0] == "C:\\Program Files\\TablePlus\\TablePlus.exe"
+    let huge: str = "C:\\Program Files\\TablePlus\\"
+    let k = 0u64
+    while k < 30u64 { huge.push("deeply-nested-folder-${k}\\") ; k = k + 1u64 }
+    huge.push("leaf.dll")
+    let wrapped = wrap_path_lines(huge, 48u64)
+    assert wrapped.len() == 2u64
+    assert wrapped[0].starts_with("C:\\Program Files\\TablePlus\\")
+    assert wrapped[1].ends_with("…")
+}
+
+// ---- Tests: tree model ----
+
+test "traced-only TablePlus tree groups 68 items under Folders, Shortcuts, Registry with one counter" {
+    let s = tree_state_traced(true)
+    let m = build_tree(s)
+    assert m.total == 68u64
+    assert m.checked == 68u64
+    assert step3_selected_count(s) == 68u64
+    assert m.checked == step3_selected_count(s)
+    assert m.checked_trace == 68u64
+    assert m.checked_depth == 0u64
+    assert m.groups.len() == 5u64
+    assert m.groups[0].label == "Folders"
+    assert m.groups[0].total == 65u64
+    assert m.groups[0].checked == 65u64
+    assert m.groups[1].label == "Shortcuts"
+    assert m.groups[1].total == 2u64
+    assert m.groups[2].label == "Registry"
+    assert m.groups[2].total == 1u64
+    assert m.groups[3].label == "Services"
+    assert m.groups[3].total == 0u64
+    assert m.groups[4].label == "Tasks"
+    assert m.groups[4].total == 0u64
+    assert m.nodes[0].kind == "Folder"
+    assert m.nodes[0].path == "C:\\Program Files\\TablePlus"
+    assert m.nodes[0].node_id == step3_node_id_family(5u8, "C:\\Program Files\\TablePlus")
+    assert node_count_kids(m, 0u64) == 64u64
+    assert folder_detail("Install folder", 64u64) == "Install folder · 64 files inside"
+    assert tri_state(65u64, 65u64) == 2u8
+    let (title, sub) = tree_headline(m.total, step3_selected_count(s))
+    assert title == "Leftovers found"
+    assert sub == "Found 68 items to check — all selected. Uncheck anything you want to keep."
+    assert tree_counter_label(step3_selected_count(s)) == "68 selected"
+    assert tree_clean_label(step3_selected_count(s)) == "Delete selected (68)"
+    s.clean_total = 68u64
+    s.clean_done_items = 0u64
+    assert tree_clean_busy_label(s) == "Deleting… 0/68"
+    assert tree_clean_caption() == "Delete selected sends files, folders and shortcuts to the Recycle Bin and backs up registry entries first."
+    assert tree_clean_caption2() == "Services are stopped and removed; scheduled tasks are deleted."
+    assert tree_clean_msg(s, m) == UiMsg.CleanTrace
+    assert bulk_select_msg(s, true) == UiMsg.TraceSelectAll { on: true }
+    let reg_ix = m.groups[2].items[0]
+    assert m.nodes[reg_ix].kind == "Registry"
+    assert m.nodes[reg_ix].detail == "Run value 'TablePlus' starts C:\\Program Files\\TablePlus\\TablePlus.exe --autostart"
+    let sc_ix = m.groups[1].items[0]
+    assert m.nodes[sc_ix].detail == "Target: C:\\Program Files\\TablePlus\\TablePlus.exe"
+}
+
+test "leftovers-only tree covers all groups in fixed order with plain details" {
+    let s = tree_state_leftovers()
+    let m = build_tree(s)
+    assert m.total == 7u64
+    assert m.checked == 7u64
+    assert step3_selected_count(s) == 7u64
+    assert m.checked == step3_selected_count(s)
+    assert m.checked_trace == 0u64
+    assert m.checked_depth == 7u64
+    let g = 0u64
+    while g < 5u64 { assert m.groups[g].label == group_label(g.to_u8()); g = g + 1u64 }
+    assert m.groups[0].label == "Folders"
+    assert m.groups[0].total == 3u64
+    let g1 = 1u64
+    while g1 < 5u64 { assert m.groups[g1].total == 1u64; g1 = g1 + 1u64 }
+    assert m.groups[1].label == "Shortcuts"
+    assert m.groups[2].label == "Registry"
+    assert m.groups[3].label == "Services"
+    assert m.groups[4].label == "Tasks"
+    let install_ix = m.groups[0].items[0]
+    assert m.nodes[install_ix].kind == "Folder"
+    assert m.nodes[install_ix].detail == "Registered install location"
+    assert node_count_kids(m, install_ix) == 0u64
+    let appdata_ix = m.groups[0].items[1]
+    assert node_count_kids(m, appdata_ix) == 1u64
+    assert folder_detail(m.nodes[appdata_ix].detail.clone(), 1u64) == "AppData folder named after the app · 1 file inside"
+    let file_ix = first_node(m, 6u8, appdata_ix)
+    assert file_ix != NO_IX
+    assert m.nodes[file_ix].detail == "Matched cleanup rule cache_files"
+    let i = 0u64
+    while i < m.nodes.len() {
+        let d = m.nodes[i].detail.clone()
+        assert !d.contains("Rule cache_files:")
+        assert !d.contains("Exact-name")
+        assert !d.contains("InstallLocation from")
+        assert d.len() > 0u64
+        i = i + 1u64
+    }
+    let (_, sub) = tree_headline(m.total, step3_selected_count(s))
+    assert sub == "Found 7 items to check — all selected. Uncheck anything you want to keep."
+    assert tree_counter_label(step3_selected_count(s)) == "7 selected"
+    assert bulk_select_msg(s, true) == UiMsg.TraceSelectAll { on: true }
+}
+
+test "both sources merge duplicate folder and shortcut and count each node once" {
+    let s = tree_state_both()
+    let m = build_tree(s)
+    assert m.total == 7u64
+    assert m.groups[0].total == 3u64
+    assert m.groups[1].total == 1u64
+    assert m.groups[2].total == 2u64
+    assert m.groups[3].total == 1u64
+    assert m.groups[4].total == 0u64
+    let folder_ix = m.groups[0].items[0]
+    assert m.nodes[folder_ix].trace_ix != NO_IX
+    assert m.nodes[folder_ix].depth_ix != NO_IX
+    let sc_ix = m.groups[1].items[0]
+    assert m.nodes[sc_ix].trace_ix != NO_IX
+    assert m.nodes[sc_ix].depth_ix != NO_IX
+    assert m.nodes[sc_ix].conf_label == "Likely"
+    assert m.checked == 7u64
+    assert step3_trace_selected_count(s) == 5u64
+    assert step3_depth_only_selected_count(s) == 2u64
+    assert step3_selected_count(s) == 7u64
+    assert m.checked == step3_selected_count(s)
+    // Toggling the merged shortcut through ui.blood's merged-node handler sets both slots.
+    let tix = m.nodes[sc_ix].trace_ix
+    let dix = m.nodes[sc_ix].depth_ix
+    let s2 = tree_state_both()
+    step3_set_node_checked(mut s2, tix, dix, false)
+    let m2 = build_tree(s2)
+    assert m2.checked == 6u64
+    assert step3_selected_count(s2) == 6u64
+    assert m2.checked == step3_selected_count(s2)
+    assert m2.groups[1].checked == 0u64
+    assert tri_state(m2.groups[1].checked, m2.groups[1].total) == 0u8
+    // And the click message targets both slots with the same target state.
+    assert node_toggle_msg(s2, m2.nodes[sc_ix]) == UiMsg.Step3ToggleNode { trace_ix: tix, depth_ix: dix, on: true }
+}
+
+test "self-trace rows are dropped at capture and never counted" {
+    let s = tree_state_traced(true)
+    let lines = tp_trace_lines()
+    lines.push("2\t2\tHKCU\\Software\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\texact=Bleed")
+    lines.push("5\t2\tC:\\Program Files\\TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tinstall-dir")
+    set_trace_from_report(mut s, std.text.join(lines, "\n"))
+    // Dropped into state at capture: nothing left for the view to conceal.
+    assert s.trace_lines.len() == 68u64
+    let m = build_tree(s)
+    assert m.hidden_self == 0u64
+    assert m.total == 68u64
+    assert m.checked == 68u64
+    assert step3_selected_count(s) == 68u64
+    assert m.checked == step3_selected_count(s)
+    assert trace_visible_count(s.trace_lines) == 68u64
+    let i = 0u64
+    while i < m.nodes.len() {
+        assert !m.nodes[i].path.lower().contains(".bleed-")
+        assert !m.nodes[i].path.lower().contains("\\software\\bleed")
+        i = i + 1u64
+    }
+}
+
+test "group cascade sets every covered checkbox and child uncheck turns groups indeterminate" {
+    let s = tree_state_traced(true)
+    assert tree_group_state(s, 0u8) == 2u8
+    assert tree_group_state(s, 1u8) == 2u8
+    assert tree_group_state(s, 16u8) == 2u8
+    assert tree_group_next_on(s, 0u8) == false
+    // Pure cascade off: Folders group (folder + 64 files) unchecked, others untouched.
+    assert tree_set_group(mut s, 0u8, false)
+    let m1 = build_tree(s)
+    assert m1.groups[0].checked == 0u64
+    assert m1.groups[0].total == 65u64
+    assert tree_group_state(s, 0u8) == 0u8
+    assert tree_group_state(s, 1u8) == 2u8
+    assert m1.checked == 3u64
+    assert step3_selected_count(s) == 3u64
+    assert m1.checked == step3_selected_count(s)
+    assert tree_counter_label(step3_selected_count(s)) == "3 selected"
+    assert tree_clean_label(step3_selected_count(s)) == "Delete selected (3)"
+    let (_, sub1) = tree_headline(m1.total, step3_selected_count(s))
+    assert sub1 == "Found 68 items to check — 3 selected. Uncheck anything you want to keep."
+    assert tree_group_next_on(s, 0u8) == true
+    // Pure cascade on restores all 68.
+    assert tree_set_group(mut s, 0u8, true)
+    let m2 = build_tree(s)
+    assert m2.checked == 68u64
+    assert tree_group_state(s, 0u8) == 2u8
+    assert tree_group_state(s, 16u8) == 2u8
+    // Live ui.blood family cascade for Shortcuts (family 1) matches the same rule.
+    step3_set_family_checked(mut s, 1u8, false)
+    let m2b = build_tree(s)
+    assert m2b.groups[1].checked == 0u64
+    assert tree_group_state(s, 1u8) == 0u8
+    assert m2b.checked == 66u64
+    assert step3_selected_count(s) == 66u64
+    assert m2b.checked == step3_selected_count(s)
+    step3_set_family_checked(mut s, 1u8, true)
+    // Child uncheck: one file unchecked -> folder and Folders indeterminate; total drops to 67.
+    let fidx = first_node(m2, 6u8, 0u64)
+    assert fidx != NO_IX
+    let tix = m2.nodes[fidx].trace_ix
+    s.trace_checked[tix] = false
+    let m3 = build_tree(s)
+    assert m3.checked == 67u64
+    assert m3.groups[0].checked == 64u64
+    assert tree_group_state(s, 0u8) == 1u8
+    assert tree_group_state(s, 16u8) == 1u8
+    assert step3_selected_count(s) == 67u64
+    assert m3.checked == step3_selected_count(s)
+    assert tree_counter_label(step3_selected_count(s)) == "67 selected"
+    assert tree_clean_label(step3_selected_count(s)) == "Delete selected (67)"
+    let (_, sub3) = tree_headline(m3.total, step3_selected_count(s))
+    assert sub3 == "Found 68 items to check — 67 selected. Uncheck anything you want to keep."
+    // Folder subtree cascade sets the folder line and all 64 files back on.
+    assert tree_set_group(mut s, 16u8, true)
+    let m4 = build_tree(s)
+    assert m4.checked == 68u64
+    assert tree_group_state(s, 0u8) == 2u8
+    assert step3_selected_count(s) == 68u64
+    // Unchecking one shortcut makes only Shortcuts indeterminate.
+    let sc_ix = m4.groups[1].items[0]
+    s.trace_checked[m4.nodes[sc_ix].trace_ix] = false
+    let m5 = build_tree(s)
+    assert m5.checked == 67u64
+    assert tree_group_state(s, 1u8) == 1u8
+    assert tree_group_state(s, 0u8) == 2u8
+    assert step3_selected_count(s) == 67u64
+    assert m5.checked == step3_selected_count(s)
+}
+
+// ---- Tests: phases ----
+
+test "phases map from depth state: removing, findings, removed and zero-findings shortcut" {
+    let a = finish_sample_app()
+    let s1 = empty_state()
+    s1.depth_app = Option.Some(a.clone())
+    s1.depth_step = 1u8
+    s1.depth_native = false
+    s1.force_result = 1
+    assert depth_phase(s1) == PHASE_REMOVING
+    assert depth_top_tag(s1) == "Ready"
+    assert phase_a_title(s1, a) == "Force remove TablePlus"
+    let (label, disabled) = phase_a_action(s1, a)
+    assert label == "Force remove now"
+    assert !disabled
+    let s2 = empty_state()
+    s2.depth_app = Option.Some(a.clone())
+    s2.depth_step = 2u8
+    s2.depth_native = false
+    s2.force_result = 1
+    s2.depth_note = "Checking registration…"
+    assert depth_phase(s2) == PHASE_REMOVING
+    assert depth_top_tag(s2) == "Removing"
+    assert phase_a_title(s2, a) == "Force removing TablePlus…"
+    assert phase_a_status(s2, a) == "Checking registration…"
+    let s3 = empty_state()
+    s3.depth_app = Option.Some(a.clone())
+    s3.depth_step = 1u8
+    s3.depth_native = true
+    s3.native_ready = 1
+    assert phase_a_title(s3, a) == "Uninstall TablePlus"
+    let (ulabel, udisabled) = phase_a_action(s3, a)
+    assert ulabel == "Uninstall now"
+    assert !udisabled
+    let sb = tree_state_traced(true)
+    assert depth_phase(sb) == PHASE_FINDINGS
+    assert depth_top_tag(sb) == "Review leftovers"
+    let se = tree_state_empty()
+    assert depth_phase(se) == PHASE_REMOVED
+    assert depth_top_tag(se) == "Removed"
+    let ss = tree_state_traced(true)
+    ss.depth_scanning = true
+    assert depth_phase(ss) == PHASE_REMOVING
+    assert !depth_top_tag(se).contains("Step")
+    assert !depth_top_tag(s1).contains("Step")
+    assert !depth_top_tag(sb).contains("Step")
+    // Zero-findings step 3 after removal lands on the removed phase.
+    let sp = finish_sample_state(false, true, "")
+    sp.depth_step = 3u8
+    sp.depth_scanned = true
+    sp.depth_scanning = false
+    assert depth_phase(sp) == PHASE_REMOVED
+}
+
+test "force button stays enabled when preflight fails" {
+    let a = finish_sample_app()
+    for code in [-11i32, -12i32, -27i32, -10i32, 0i32] {
+        let s = empty_state()
+        s.depth_app = Option.Some(a.clone())
+        s.depth_step = 1u8
+        s.depth_native = false
+        s.force_result = code
+        let (label, disabled) = phase_a_action(s.clone(), a)
+        assert label == "Force remove now"
+        assert !disabled
+    }
+    let s = empty_state()
+    s.depth_app = Option.Some(a.clone())
+    s.depth_step = 1u8
+    s.depth_native = false
+    s.force_result = -25
+    let (label, disabled) = phase_a_action(s.clone(), a.clone())
+    assert label == "Close app"
+    assert disabled
+}
+
+// ---- Tests: offscreen Scene ----
+
+test "offscreen traced-only TablePlus renders one toolbar, collapsed folder and bounded nodes" {
+    let s = tree_state_traced(true)
+    let m = build_tree(s)
+    assert m.total == 68u64
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let content = ui.key("root").child("depth-body-1").child("depth-content")
+    assert w.rect_of(content.child("step-band").child("step-title")) is .Some(_)
+    assert w.rect_of(content.child("step-band").child("step-sub")) is .Some(_)
+    // ONE toolbar row: Select all, Deselect all, counter only (no primary button).
+    let tools = ui.key("root").child("lo-tools")
+    assert w.rect_of(tools.child("sel-all")) is .Some(_)
+    assert w.rect_of(tools.child("sel-none")) is .Some(_)
+    assert w.rect_of(tools.child("picked")) is .Some(q) && q.w > 0.0
+    assert !(w.rect_of(tools.child("tree-clean")) is .Some(_))
+    assert w.rect_of(ui.key("root").child("lo-caption").child("lo-caption-1")) is .Some(_)
+    assert w.rect_of(ui.key("root").child("lo-caption").child("lo-caption-2")) is .Some(_)
+    // Removed button soup never mounts.
+    for key in ["rescan", "uncertain", "lo-export", "owned", "tree-clean"] {
+        assert !(w.rect_of(tools.child(key)) is .Some(_))
+    }
+    let footer = ui.key("root").child("depth-footer")
+    for key in ["d-finish", "d-back", "d-start", "d-purge-finish", "d-undo", "d-purge", "recycle-selected"] {
+        assert !(w.rect_of(footer.child(key)) is .Some(_))
+    }
+    assert !(w.rect_of(content.child("traced-head")) is .Some(_))
+    // Group headers in fixed order; empty groups never mount.
+    assert w.rect_of(content.child("grp-head-0").child("grp-chk-0")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-0").child("grp-label-0")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-0").child("grp-count-0")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-1")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-2")) is .Some(_)
+    assert !(w.rect_of(content.child("grp-head-3")) is .Some(_))
+    assert !(w.rect_of(content.child("grp-head-4")) is .Some(_))
+    // Folder node visible with its own checkbox, caret, path and plain detail.
+    let frow = content.child("tree-folder-0")
+    assert w.rect_of(frow) is .Some(q) && q.h == 38.0
+    assert w.rect_of(frow.child("tree-fchk-0")) is .Some(q) && q.w == 16.0 && q.h == 16.0
+    assert w.rect_of(frow.child("tree-caret-0")) is .Some(_)
+    assert w.rect_of(frow.child("tree-caret-0").child("glyph")) is .Some(_)
+    assert w.rect_of(frow.child("tree-body-0").child("tree-path-0-0")) is .Some(_)
+    assert w.rect_of(frow.child("tree-body-0").child("tree-detail-0")) is .Some(_)
+    assert w.rect_of(frow.child("tree-conf-0")) is .Some(_)
+    // 64 files stay collapsed by default: only the folder row exists.
+    assert !(w.rect_of(content.child("tree-row-1")) is .Some(_))
+    assert !(w.rect_of(content.child("tree-row-64")) is .Some(_))
+    // Shortcuts and registry rows are visible with two lines each.
+    let sc_ix = m.groups[1].items[0]
+    let reg_ix = m.groups[2].items[0]
+    assert w.rect_of(content.child("tree-row-${sc_ix}")) is .Some(q) && q.h == 38.0
+    assert w.rect_of(content.child("tree-row-${reg_ix}")) is .Some(q) && q.h == 38.0
+    assert w.rect_of(content.child("tree-row-${sc_ix}").child("tree-body-${sc_ix}").child("tree-path-${sc_ix}-0")) is .Some(_)
+    assert w.rect_of(content.child("tree-row-${sc_ix}").child("tree-body-${sc_ix}").child("tree-detail-${sc_ix}")) is .Some(_)
+    assert w.rect_of(content.child("tree-row-${reg_ix}").child("tree-body-${reg_ix}").child("tree-detail-${reg_ix}")) is .Some(_)
+    // Footer keeps its fixed 36pt row; Delete selected (N) sits next to Close.
+    assert w.rect_of(footer) is .Some(q) && q.h == 36.0
+    let .Some(dr) = w.rect_of(footer.child("d-delete")) else { return }
+    let .Some(cr) = w.rect_of(footer.child("d-close")) else { return }
+    assert dr.x < cr.x && cr.x - (dr.x + dr.w) == 6.0
+    assert w.control(footer.child("d-delete")) is .Some(_)
+    assert w.control(footer.child("d-close")) is .Some(_)
+    // Bounded default scene: collapsed tree stays under 420 nodes.
+    let collapsed_nodes = w.node_count()
+    assert collapsed_nodes < 420u64
+    // Expanding via the existing collapse message slot renders the 64 files.
+    let s2 = tree_state_traced(true)
+    s2.depth_collapsed[0] = true
+    let w2 = ui.Scene.open<UiMsg>(4096, 720.0, 560.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(s2, mut sh, text, revo_depth_draw)
+    let content2 = ui.key("root").child("depth-body-1").child("depth-content")
+    assert w2.rect_of(content2.child("tree-row-1")) is .Some(_)
+    assert w2.rect_of(content2.child("tree-row-64")) is .Some(_)
+    assert w2.rect_of(content2.child("tree-folder-0").child("tree-caret-0")) is .Some(_)
+    assert w2.node_count() > collapsed_nodes + 300u64
+    // Caret picks as a control (DepthCategory collapse target).
+    let .Some(cr) = w2.rect_of(content2.child("tree-folder-0").child("tree-caret-0")) else { return }
+    assert w2.pick(.Control, cr.x + cr.w * 0.5, cr.y + cr.h * 0.5) is .Some(_)
+    // Checkbox picks as its own control (Step3ToggleNode target).
+    let .Some(ck) = w.rect_of(content.child("tree-row-${sc_ix}").child("tree-chk-${sc_ix}")) else { return }
+    let .Some(hit) = w.pick(.Control, ck.x + ck.w * 0.5, ck.y + ck.h * 0.5) else { return }
+    let .Some(ctrl) = w.control(content.child("tree-row-${sc_ix}").child("tree-chk-${sc_ix}")) else { return }
+    assert hit.target.owner.key == ctrl.target.owner.key
+}
+
+test "offscreen leftovers-only renders every non-empty group and plain rows" {
+    let s = tree_state_leftovers()
+    let m = build_tree(s)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let content = ui.key("root").child("depth-body-1").child("depth-content")
+    let g = 0u64
+    while g < 5u64 {
+        assert w.rect_of(content.child("grp-head-${g}")) is .Some(_)
+        assert w.rect_of(content.child("grp-head-${g}").child("grp-chk-${g}")) is .Some(_)
+        assert w.rect_of(content.child("grp-head-${g}").child("grp-count-${g}")) is .Some(_)
+        g = g + 1u64
+    }
+    let tools = ui.key("root").child("lo-tools")
+    assert w.rect_of(tools.child("sel-all")) is .Some(_)
+    assert w.rect_of(tools.child("sel-none")) is .Some(_)
+    assert w.rect_of(tools.child("picked")) is .Some(_)
+    assert !(w.rect_of(tools.child("tree-clean")) is .Some(_))
+    // Install folder has no children -> no caret glyph; AppData folder with 1 file starts expanded.
+    let install_ix = m.groups[0].items[0]
+    let appdata_ix = m.groups[0].items[1]
+    let file_ix = first_node(m, 6u8, appdata_ix)
+    assert !(w.rect_of(content.child("tree-folder-${install_ix}").child("tree-caret-${install_ix}").child("glyph")) is .Some(_))
+    assert w.rect_of(content.child("tree-folder-${appdata_ix}").child("tree-caret-${appdata_ix}").child("glyph")) is .Some(_)
+    assert w.rect_of(content.child("tree-row-${file_ix}")) is .Some(q) && q.h == 38.0
+    assert w.rect_of(content.child("tree-row-${file_ix}").child("tree-indent-${file_ix}")) is .Some(_)
+    let footer = ui.key("root").child("depth-footer")
+    assert w.rect_of(footer) is .Some(q) && q.h == 36.0
+    assert w.rect_of(footer.child("d-delete")) is .Some(_)
+    assert w.rect_of(footer.child("d-close")) is .Some(_)
+    assert !(w.rect_of(footer.child("d-start")) is .Some(_))
+    assert w.node_count() < 420u64
+    // Collapsing the small folder via its slot hides the single child.
+    let s2 = tree_state_leftovers()
+    s2.depth_collapsed[appdata_ix.to_u8()] = true
+    let w2 = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(s2, mut sh, text, revo_depth_draw)
+    let content2 = ui.key("root").child("depth-body-1").child("depth-content")
+    assert !(w2.rect_of(content2.child("tree-row-${file_ix}")) is .Some(_))
+}
+
+test "offscreen both-sources state renders merged tree with one counter" {
+    let s = tree_state_both()
+    let m = build_tree(s)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let content = ui.key("root").child("depth-body-1").child("depth-content")
+    assert w.rect_of(content.child("grp-head-0")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-1")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-2")) is .Some(_)
+    assert w.rect_of(content.child("grp-head-3")) is .Some(_)
+    assert !(w.rect_of(content.child("grp-head-4")) is .Some(_))
+    let folder_ix = m.groups[0].items[0]
+    let frow = content.child("tree-folder-${folder_ix}")
+    assert w.rect_of(frow) is .Some(_)
+    assert w.rect_of(frow.child("tree-fchk-${folder_ix}").child("mark")) is .Some(_)
+    assert w.rect_of(ui.key("root").child("lo-tools").child("picked")) is .Some(_)
+    assert !(w.rect_of(ui.key("root").child("lo-tools").child("tree-clean")) is .Some(_))
+    assert w.rect_of(ui.key("root").child("depth-footer").child("d-delete")) is .Some(_)
+    assert m.checked == 7u64
+    assert m.checked == step3_selected_count(s)
+}
+
+test "offscreen truly empty state goes straight to Removed summary with only Close" {
+    let s = tree_state_empty()
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    for vw in [576.0f32, 720.0f32, 1200.0f32] {
+        let w = ui.Scene.open<UiMsg>(1024, vw, 560.0)
+        w.prefer(.Instant)
+        let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+        let root = ui.key("root")
+        assert !(w.rect_of(root.child("lo-tools")) is .Some(_))
+        assert !(w.rect_of(root.child("lo-caption")) is .Some(_))
+        assert !(w.rect_of(root.child("lo-note-box")) is .Some(_))
+        let content = root.child("depth-body-2").child("depth-content")
+        assert w.rect_of(content.child("step-band").child("step-title")) is .Some(_)
+        assert w.rect_of(content.child("step-band").child("step-sub")) is .Some(_)
+        assert w.rect_of(content.child("finish-box")) is .Some(_)
+        assert !(w.rect_of(content.child("grp-head-0")) is .Some(_))
+        assert !(w.rect_of(content.child("tree-clean")) is .Some(_))
+        let footer = root.child("depth-footer")
+        assert w.rect_of(footer) is .Some(q) && q.h == 36.0
+        assert w.rect_of(footer.child("d-close")) is .Some(_)
+        for key in ["d-finish", "d-back", "d-start", "d-delete", "d-purge-finish", "d-undo", "d-purge"] {
+            assert !(w.rect_of(footer.child(key)) is .Some(_))
+        }
+        assert w.node_count() < 120u64
+    }
+}
+
+test "offscreen pending quarantine summary shows exact path, Retry folder removal, Undo and Close" {
+    let s = finish_sample_state(false, true, "{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(1024, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let root = ui.key("root")
+    let content = root.child("depth-body-2").child("depth-content")
+    assert w.rect_of(content.child("step-band").child("step-title")) is .Some(_)
+    assert w.rect_of(content.child("finish-box").child("f1")) is .Some(_)
+    let footer = root.child("depth-footer")
+    assert w.rect_of(footer) is .Some(q) && q.h == 36.0
+    assert !(w.rect_of(footer.child("d-purge-finish")) is .Some(_))
+    assert !(w.rect_of(footer.child("d-undo")) is .Some(_))
+    assert w.rect_of(footer.child("d-close")) is .Some(_)
+    assert !(w.rect_of(footer.child("d-finish")) is .Some(_))
+    assert !(w.rect_of(root.child("lo-tools")) is .Some(_))
+}
+
+test "offscreen indeterminate group and folder checkboxes show a dash mark" {
+    let s = tree_state_traced(true)
+    let m = build_tree(s)
+    let fidx = first_node(m, 6u8, 0u64)
+    s.trace_checked[m.nodes[fidx].trace_ix] = false
+    assert tree_group_state(s, 0u8) == 1u8
+    assert tri_glyph(1u8) == "–"
+    assert step3_selected_count(s) == 67u64
+    assert build_tree(s).checked == 67u64
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let content = ui.key("root").child("depth-body-1").child("depth-content")
+    assert w.rect_of(content.child("grp-head-0").child("grp-chk-0").child("mark")) is .Some(_)
+    assert w.rect_of(content.child("tree-folder-0").child("tree-fchk-0").child("mark")) is .Some(_)
+    // Shortcuts group stays fully checked.
+    assert w.rect_of(content.child("grp-head-1").child("grp-chk-1").child("mark")) is .Some(_)
+    assert tree_group_state(s, 1u8) == 2u8
+    // Unchecked group shows no mark: cascade off through the live family handler then render.
+    let s2 = tree_state_traced(true)
+    step3_set_family_checked(mut s2, 1u8, false)
+    let w2 = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(s2, mut sh, text, revo_depth_draw)
+    let content2 = ui.key("root").child("depth-body-1").child("depth-content")
+    assert !(w2.rect_of(content2.child("grp-head-1").child("grp-chk-1").child("mark")) is .Some(_))
+    // All checked group shows a tick mark.
+    assert w.rect_of(content2.child("grp-head-2").child("grp-chk-2").child("mark")) is .Some(_)
+}
+
+test "offscreen phase A renders removing headline, thin progress line, status and one primary" {
+    let a = finish_sample_app()
+    let s = empty_state()
+    s.depth_app = Option.Some(a)
+    s.depth_step = 2u8
+    s.depth_native = false
+    s.force_result = 1
+    s.depth_note = "Checking registration…"
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(1024, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let root = ui.key("root")
+    let content = root.child("depth-body-0").child("depth-content")
+    let band = content.child("phase-a")
+    assert w.rect_of(band.child("a-title")) is .Some(_)
+    assert w.rect_of(band.child("a-progress").child("a-progress-on")) is .Some(q) && q.h == 3.0
+    assert w.rect_of(band.child("a-status")) is .Some(_)
+    let footer = root.child("depth-footer")
+    assert w.rect_of(footer) is .Some(q) && q.h == 36.0
+    assert w.rect_of(footer.child("d-close")) is .Some(_)
+    assert !(w.rect_of(footer.child("d-start")) is .Some(_))
+    assert !(w.rect_of(root.child("lo-tools")) is .Some(_))
+    // Pre-start step 1 (legacy path; ui.blood auto-starts on open): one primary start button.
+    let s1 = empty_state()
+    s1.depth_app = Option.Some(finish_sample_app())
+    s1.depth_step = 1u8
+    s1.depth_native = false
+    s1.force_result = 1
+    let w1 = ui.Scene.open<UiMsg>(1024, 720.0, 560.0)
+    w1.prefer(.Instant)
+    let _ = w1.step_outline_with(s1, mut sh, text, revo_depth_draw)
+    assert w1.rect_of(ui.key("root").child("depth-footer").child("d-start")) is .Some(_)
+    assert w1.rect_of(ui.key("root").child("depth-footer").child("d-close")) is .Some(_)
+    // Native admin variant stays a quiet contextual link, not a second primary.
+    let s2 = empty_state()
+    s2.depth_app = Option.Some(finish_sample_app())
+    s2.depth_step = 1u8
+    s2.depth_native = true
+    s2.native_ready = 1
+    s2.force_result = 1
+    let w2 = ui.Scene.open<UiMsg>(1024, 720.0, 560.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(s2, mut sh, text, revo_depth_draw)
+    let c2 = ui.key("root").child("depth-body-0").child("depth-content")
+    assert w2.rect_of(c2.child("a-links").child("a-admin")) is .Some(_)
+}
+
+test "Delete selected paints busy frame before work and ignores duplicate clicks" {
+    let s = tree_state_traced(true)
+    let m = build_tree(s)
+    assert tree_clean_msg(s, m) == UiMsg.CleanTrace
+    assert begin_clean_busy(mut s)
+    assert s.cleaning
+    assert s.clean_progress == 68u64
+    assert s.depth_note == "Deleting selected items…"
+    assert !begin_clean_busy(mut s)
+    assert s.cleaning && s.clean_progress == 68u64
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let root = ui.key("root")
+    let footer = root.child("depth-footer")
+    assert w.rect_of(footer.child("d-delete")) is .Some(_)
+    assert !(w.control(footer.child("d-delete")) is .Some(_))
+    assert w.rect_of(root.child("lo-note-box").child("lo-note")) is .Some(_)
+    assert w.rect_of(root.child("lo-tools").child("picked")) is .Some(_)
+    assert !(w.rect_of(root.child("lo-tools").child("tree-clean")) is .Some(_))
+    provide { WinNativeSys } { end_clean_busy(mut s) }
+    assert !s.cleaning && s.clean_progress == 0u64
+    // Empty selection cannot start a delete.
+    let z = tree_state_traced(true)
+    z.trace_checked = trace_set_all_checked(z.trace_checked.clone(), false)
+    assert !begin_clean_busy(mut z)
+    assert !z.cleaning
+    assert z.depth_note == "Select leftover items to clean."
+}
+
+test "offscreen findings chrome stays fixed across states and widths" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let sa = tree_state_traced(true)
+    sa.depth_note = "68 items found · 12 ms · all pre-selected - uncheck false positives."
+    let sb = tree_state_leftovers()
+    for vw in [576.0f32, 720.0f32, 1200.0f32] {
+        let w0 = ui.Scene.open<UiMsg>(4096, vw, 560.0)
+        w0.prefer(.Instant)
+        let _ = w0.step_outline_with(sa, mut sh, text, revo_depth_draw)
+        let w1 = ui.Scene.open<UiMsg>(4096, vw, 560.0)
+        w1.prefer(.Instant)
+        let _ = w1.step_outline_with(sb, mut sh, text, revo_depth_draw)
+        let root = ui.key("root")
+        for key in ["d-topbar", "depth-head", "lo-tools", "lo-caption", "depth-footer", "depth-head-rule", "depth-footer-rule"] {
+            let id = root.child(key)
+            let a = w0.rect_of(id)
+            let b = w1.rect_of(id)
+            assert a is .Some(_)
+            assert a == b
+        }
+        let .Some(fr) = w0.rect_of(root.child("depth-footer")) else { return }
+        assert fr.h == 36.0
+    }
+}
+test "gap phase_a_action variants and blank schedule delete" {
+    let s = empty_state()
+    s.depth_step = 1u8
+    let a = sched_sample_app("Foo", "Acme")
+    s.depth_native = false
+    s.force_result = -19
+    let (l1, d1) = phase_a_action(s, a)
+    assert l1 == "Force remove now" && !d1
+    s.force_result = -17
+    let (l2, d2) = phase_a_action(s, a)
+    assert l2 == "Force remove now" && !d2
+    s.force_result = -25
+    s.depth_hwnd = 7u64
+    let (l3, d3) = phase_a_action(s, a)
+    assert l3 == "Close app" && !d3
+    s.depth_hwnd = 0u64
+    let (l4, d4) = phase_a_action(s, a)
+    assert l4 == "Close app" && d4
+    s.depth_native = true
+    s.native_ready = -23
+    let (l5, d5) = phase_a_action(s, a)
+    assert l5 == "Uninstall unavailable" && d5
+    s.force_result = 1
+    s.native_ready = 1
+    let (l6, d6) = phase_a_action(s, a)
+    assert l6 == "Uninstall now" && !d6
+    let b = sched_sample_app("Blank App", "Acme")
+    b.install_location = ""
+    b.uninstall_string = "C:\\\\Apps\\\\Blank App\\\\unins000.exe /SILENT"
+    let s2 = empty_state()
+    s2.depth_native = false
+    s2.force_result = -19
+    s2.depth_app = Option.Some(b.clone())
+    s2.depth_resolvable = force_folder_resolvable(b.clone())
+    assert s2.depth_resolvable
+    assert can_schedule_delete(s2, b)
+    assert schedule_delete_available(s2)
+    let c = sched_sample_app("NoFolder", "Acme")
+    let s3 = empty_state()
+    s3.depth_native = false
+    s3.force_result = -17
+    s3.depth_app = Option.Some(c.clone())
+    assert !can_schedule_delete(s3, c)
+}
+
+test "uninstall-now gates on validation and live state" {
+    let a = sched_sample_app("Foo", "Acme")
+    let s = empty_state()
+    s.depth_step = 1u8
+    s.depth_native = true
+    s.native_ready = 1
+    let (l0, d0) = phase_a_action(s, a)
+    assert l0 == "Uninstall now" && !d0
+    assert depth_top_tag(s) == "Ready"
+    // Validation lost (uninstaller gone/changed): disabled + Unavailable.
+    s.native_ready = 0
+    let (l1, d1) = phase_a_action(s, a)
+    assert l1 == "Uninstall unavailable" && d1
+    assert depth_top_tag(s) == "Unavailable"
+    s.native_ready = 1
+    // Launch in flight: disabled with the live label.
+    s.launch_pending = true
+    let (l2, d2) = phase_a_action(s, a)
+    assert l2 == "Uninstall now" && d2
+    assert depth_top_tag(s) == "Starting"
+    s.launch_pending = false
+    s.launch_running = true
+    let (l3, d3) = phase_a_action(s, a)
+    assert l3 == "Uninstall now" && d3
+    s.launch_running = false
+    s.force_busy = true
+    let (l4, d4) = phase_a_action(s, a)
+    assert l4 == "Uninstall now" && d4
+    s.force_busy = false
+    // Handed off / done: never a live offer for a gone app.
+    s.handed_off = true
+    let (l5, d5) = phase_a_action(s, a)
+    assert l5 == "Uninstall now" && d5
+    s.handed_off = false
+    s.removal_done = true
+    let (l6, d6) = phase_a_action(s, a)
+    assert l6 == "Uninstall now" && d6
+    s.removal_done = false
+    s.launch_failed = true
+    let (l7, d7) = phase_a_action(s, a)
+    assert l7 == "Uninstall now" && d7
+}
+
+test "gap finalize progress is real not fake 84" {
+    assert phase_a_progress_width(empty_state(), 256.0) == 0.0
+    let s = empty_state()
+    s.force_busy = true
+    assert phase_a_progress_width(s, 256.0) == 256.0 / 3.0
+    s.finalizing = true
+    s.finalize_done = 8u64
+    s.finalize_total = 16u64
+    assert phase_a_progress_width(s, 256.0) == 128.0
+    assert phase_a_progress_width(s, 512.0) == 256.0
+    assert finalize_percent(s) == 50u64
+    s.finalize_done = 16u64
+    assert finalize_percent(s) == 100u64
+    s.finalize_total = 0u64
+    assert finalize_percent(s) == 0u64
+}

@@ -1,0 +1,2159 @@
+namespace bleed
+
+const W32_MAX_FINDINGS: u64 = 4000
+const W32_APP_MAX_FINDINGS: u64 = 200
+const W32_MAX_APPS_EXPAND: u64 = 150
+
+pub struct ScanCtx {
+    pub findings: Vec<Finding>,
+    pub seen: Set<str>,
+    pub surfaces: u64,
+}
+
+pub fn ScanCtx.new() -> ScanCtx {
+    ScanCtx { findings: [], seen: Set.new(), surfaces: 0 }
+}
+
+fn stopword(s: str) -> bool {
+    match s {
+        "inc" | "ltd" | "llc" | "corp" | "corporation" | "limited" | "company" | "co" | "gmbh"
+        | "software" | "technologies" | "technology" | "systems" | "system" | "group" | "the"
+        | "for" | "and" | "of" | "windows" | "microsoft" | "app" | "application" | "desktop"
+        | "x64" | "x86" | "bit" | "version" | "setup" | "installer" | "uninstall" | "client"
+        | "edition" | "driver" | "drivers" | "redistributable" | "tools" | "components" | "visual" | "studio" | "service" | "runtime" | "update" | "package" | "manager" | "menu" | "start"
+        | "not" | "server" | "support" | "cli" | "code" | "host" | "pack" | "sdk" | "database" | "express" | "notification" | "install" | "platform"
+        | "core" | "edge" | "node" | "rust" => true,
+        _ => false,
+    }
+}
+
+pub fn tier_rank(m: ScanMode) -> u64 {
+    match m {
+        ScanMode.UltraFast => 0,
+        ScanMode.Fast => 1,
+        ScanMode.Default => 2,
+        ScanMode.Deep => 3,
+    }
+}
+
+pub fn tier_at_least(m: ScanMode, needed: ScanMode) -> bool {
+    tier_rank(m) >= tier_rank(needed)
+}
+
+pub fn norm_path(p: str) -> str {
+    let s = p.trim().replace("/", "\\")
+    let s = if s.starts_with("\\\\?\\") { s[4..].clone() } else { s.clone() }
+    let unc = s.starts_with("\\\\")
+    let parts = s.split("\\")
+    let stack: Vec<str> = []
+    if unc { stack.push("") }
+    for part in parts {
+        let clean = part.clone()
+        if clean == ".." {
+            if stack.len() > 1 {
+                stack = stack.slice(0, stack.len() - 1)
+            }
+        } else if clean != "." {
+            let trimmed = clean
+            while trimmed.len() > 0 && (trimmed.ends_with(".") || trimmed.ends_with(" ")) {
+                trimmed = trimmed[0..trimmed.len() - 1].clone()
+            }
+            if trimmed.len() > 0 { stack.push(trimmed.clone()) }
+        }
+    }
+    let out: str = ""
+    for part in stack {
+        if out.len() > 0 || unc { out.push("\\") }
+        out.push(part)
+    }
+    if unc && out.len() == 2 { out.push("\\") }
+    out
+}
+
+pub fn finding_key(kind: FindingKind, path: str) -> str {
+    let k = kind_name(kind)
+    let p = norm_path(path).lower()
+    "$k|$p"
+}
+
+fn split_on(s: str, seps: [str]) -> Vec<str> {
+    let parts: Vec<str> = [s.clone()]
+    for sep in seps {
+        let next: Vec<str> = []
+        for part in parts {
+            for piece in part.split(sep) {
+                next.push(piece.clone())
+            }
+        }
+        parts = next
+    }
+    parts
+}
+
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let raw = split_on(s.lower(), ["\\", "/", ".", "-", "_", " ", "(", ")", ",", ":", "+", "&", "'", "\"", "[", "]", "=", ";", "!", "@", "#"])
+    for w in raw {
+        let t = w.trim()
+        if t.len() < 3 { continue }
+        if stopword(t) { continue }
+        out.push(t)
+    }
+    out
+}
+
+/// Weak stopwords that are also real app names (Rust, Node.js, Edge, Core).
+/// They filter candidate/rule tokens (words) but must not empty the token
+/// list of an app actually named after one of them.
+fn weak_stopword(s: str) -> bool {
+    match s {
+        "core" | "edge" | "node" | "rust" => true,
+        _ => false,
+    }
+}
+
+/// App-side tokens: words() with a fallback for apps whose name is ONLY
+/// weak stopwords (Rust, Node.js, Microsoft Edge). When a distinctive
+/// token exists (Core Keeper -> keeper), weak words stay filtered, so
+/// foreign services (MDCoreSvc) never match a Core Keeper scan.
+fn words_app(s: str) -> Vec<str> {
+    let out = words(s)
+    if out.len() > 0u64 { return out }
+    let raw = split_on(s.lower(), ["\\", "/", ".", "-", "_", " ", "(", ")", ",", ":", "+", "&", "'", "\"", "[", "]", "=", ";", "!", "@", "#"])
+    for w in raw {
+        let t = w.trim()
+        if t.len() < 3 { continue }
+        if stopword(t) && !weak_stopword(t) { continue }
+        if !out.contains(t) { out.push(t) }
+    }
+    out
+}
+
+pub fn app_tokens(app: AppEntry) -> Vec<str> {
+    let name = app.name.trim().lower()
+    if name == "7-zip" || name.starts_with("7-zip ") { return ["7-zip", "7zip"] }
+    let toks: Vec<str> = []
+    for w in words_app(name) {
+        let n: u64 = 0
+        while n < w.len() && std.text.byte(w,n) >= 48u8 && std.text.byte(w,n) <= 57u8 { n = n + 1 }
+        if n < w.len() && !toks.contains(w) { toks.push(w.clone()) }
+    }
+    toks
+}
+
+pub fn lower_vec(v: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in v { out.push(s.lower()) }
+    out
+}
+
+pub fn matches_tokens(candidate: str, toks: Vec<str>) -> bool {
+    matches_tokens_lower(candidate.lower(), toks)
+}
+
+pub fn matches_tokens_lower(c: str, toks: Vec<str>) -> bool {
+    if c.len() < 3 { return false }
+    for t in toks {
+        if t.len() >= 4 && c.contains(t) { return true }
+    }
+    false
+}
+
+pub fn candidate_exe_names(app: AppEntry) -> Vec<str> {
+    let out: Vec<str> = []
+    let compact: str = ""
+    for w in words_app(app.name) {
+        compact.push(w)
+        if out.len() < 3 { out.push("$w.exe") }
+    }
+    if compact.len() >= 3 { out.push("$compact.exe") }
+    out
+}
+
+/// True for bleed's own recovery record, quarantine folder, or declared
+/// inventory cache (see cleanup.c and the cache block below).
+pub fn is_self_artifact(path: str) -> bool {
+    let p = norm_path(path).lower()
+    if p.contains("\\software\\bleed\\") || p.ends_with("\\software\\bleed") { return true }
+    if p.contains(".bleed-") { return true }
+    if p.contains("\\bleed\\cache\\") || p.ends_with("\\bleed\\cache") { return true }
+    false
+}
+
+/// Pure dedup and safety gate: drops protected paths and duplicate (kind, path) pairs.
+pub fn dedup_findings(move findings: Vec<Finding>) -> Vec<Finding> needs { std.sys.Env } {
+    let out: Vec<Finding> = []
+    let seen: Set<str> = Set.new()
+    for f in move findings {
+        if is_protected(f.path) || is_self_artifact(f.path) { continue }
+        let key = finding_key(f.kind, f.path)
+        if seen.contains(key) { continue }
+        seen.insert(key)
+        out.push(Finding {
+            name: f.name,
+            kind: f.kind,
+            path: f.path,
+            evidence: f.evidence,
+            risk: f.risk,
+            confidence: f.confidence,
+        })
+    }
+    out
+}
+
+/// Enforce is_protected and caps on every candidate; dedup by (kind, path) and attach
+/// both a risk and a confidence label.
+pub fn push_finding_c(
+    mut ctx: ScanCtx,
+    name: str,
+    kind: FindingKind,
+    path: str,
+    evidence: str,
+    risk: Risk,
+    confidence: Confidence,
+) -> bool needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    ctx.surfaces = ctx.surfaces + 1
+    if ctx.findings.len() >= W32_MAX_FINDINGS { return false }
+    // Shortcuts under Start Menu/Desktop roots are explicit user-reviewed
+    // findings (the native trace path cleans them under the same precise
+    // roots); every other protected path stays blocked. The env-backed
+    // roots are only consulted for protected paths so the common
+    // unprotected push stays allocation-free.
+    if is_protected(path) {
+        let rooted_shortcut = kind is FindingKind.Shortcut && under_shortcut_root(path.clone())
+        if !rooted_shortcut { return false }
+    }
+    if is_self_artifact(path) { return false }
+    let key = finding_key(kind, path)
+    if ctx.seen.contains(key) { return false }
+    ctx.seen.insert(key)
+    ctx.findings.push(Finding {
+        name: name.clone(), kind, path: path.clone(), evidence: evidence.clone(), risk, confidence,
+    })
+    true
+}
+
+/// Backwards-compatible push with confidence derived from the evidence strength.
+priv fn push_finding(
+    mut ctx: ScanCtx,
+    name: str,
+    kind: FindingKind,
+    path: str,
+    evidence: str,
+    risk: Risk,
+) -> bool needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    let confidence = if risk is Risk.Safe || evidence.contains("Rule ") || evidence.contains("exact") {
+        Confidence.Verified
+    } else if evidence.contains("sweep") {
+        Confidence.Possible
+    } else {
+        Confidence.Likely
+    }
+    push_finding_c(mut ctx, name, kind, path, evidence, risk, confidence)
+}
+
+/// Convert a monotonic clock delta in nanoseconds to whole milliseconds.
+pub fn elapsed_ms_from_ns(started_ns: u64, finished_ns: u64) -> u64 {
+    if finished_ns <= started_ns { return 0 }
+    (finished_ns - started_ns) / 1000000
+}
+
+/// Registry EstimatedSize is in kilobytes.
+pub fn kb_to_bytes(kb: u32) -> u64 {
+    kb.to_u64() * 1024
+}
+
+/// Reformat ARP InstallDate (YYYYMMDD) as YYYY-MM-DD; reject malformed values.
+pub fn parse_arp_date(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() != 8 { return "" }
+    let i: u64 = 0
+    let date: u64 = 0
+    while i < 8 {
+        let b = std.text.byte(t, i)
+        if b < 48u8 || b > 57u8 { return "" }
+        date = date * 10 + (b - 48u8).to_u64()
+        i = i + 1
+    }
+    let year = date / 10000
+    let month = date / 100 % 100
+    let day = date % 100
+    if year == 0 || month == 0 || month > 12 || day == 0 { return "" }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days: u64 = if month == 2 { if leap { 29 } else { 28 } }
+        else if month == 4 || month == 6 || month == 9 || month == 11 { 30 }
+        else { 31 }
+    if day > days { return "" }
+    "${t[0..4]}-${t[4..6]}-${t[6..8]}"
+}
+
+/// True for raw MSI product codes and other brace-wrapped GUID identifiers.
+pub fn is_guid_like(s: str) -> bool {
+    let t = s.trim()
+    let wrapped = t.len() == 38 && t.starts_with("{") && t.ends_with("}")
+    if !wrapped && t.len() != 36 { return false }
+    let offset: u64 = if wrapped { 1 } else { 0 }
+    let i: u64 = 0
+    while i < 36 {
+        let b = std.text.byte(t, offset + i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45u8 { return false }
+        } else if !((b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)) {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+priv fn guid_in_source(source: str, guid: str) -> bool {
+    let g = guid.trim().lower()
+    if g.len() < 32 { return false }
+    source.lower().contains(g)
+}
+
+/// Extract the uninstaller executable path from an UninstallString / QuietUninstallString.
+/// Unquoted form mirrors the native boundary scan (cleanup.c resolved_folder
+/// and app_icons exe_token_end): the exe token ends at the first `.exe`
+/// whose next char is space/tab/end, so a folder segment like `Foo.exe.dir`
+/// is skipped instead of truncating the path.
+pub fn uninstall_exe_path(s: str) -> str {
+    let t = s.trim()
+    if t.len() == 0 { return "" }
+    let first: str = ""
+    if t.starts_with("\"") {
+        let end = t.find_from("\"", 1) ?? t.len()
+        first = t[1..end].clone()
+    } else {
+        let low = t.lower()
+        let at: u64 = 0
+        loop {
+            let ex = low.find_from(".exe", at) ?? low.len()
+            if ex >= low.len() { first = ""; break }
+            let end = ex + 4u64
+            if end == low.len() || std.text.byte(low, end) == 32u8 || std.text.byte(low, end) == 9u8 {
+                first = t[0..end].clone()
+                break
+            }
+            at = ex + 1u64
+        }
+    }
+    if first.len() < 3 || first.lower().contains("msiexec.exe") { return "" }
+    first
+}
+
+/// Truncate a finding list to `cap` entries (pure cap enforcement).
+pub fn cap_findings(move findings: Vec<Finding>, cap: u64) -> Vec<Finding> {
+    if findings.len() <= cap { return findings }
+    findings.slice(0, cap)
+}
+
+/// Rules whose match_name overlaps this app's name or publisher tokens.
+pub fn matching_rules(app: AppEntry, rules: Vec<Rule>) -> Vec<Rule> needs { std.sys.Env } {
+    let toks = app_tokens(app)
+    let out: Vec<Rule> = []
+    for r in rules {
+        if !safe_rule(r) { continue }
+        let mn = r.match_name.trim().clone()
+        if mn.len() == 0 { continue }
+        if same_name(mn, app.name) || matches_tokens(mn, toks) || matches_tokens(app.name, words(mn)) {
+            out.push(r.clone())
+        }
+    }
+    out
+}
+fn arp_locations() -> Vec<(u64, str, str)> {
+    [
+        (HKEY_LOCAL_MACHINE, "HKLM", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (HKEY_LOCAL_MACHINE, "HKLM", "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (HKEY_CURRENT_USER, "HKCU", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (HKEY_CURRENT_USER, "HKCU", "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+    ]
+}
+
+fn same_name(a: str, b: str) -> bool {
+    norm_path(a).lower() == norm_path(b).lower()
+}
+
+fn w32_open_arp_key(root: u64, subkey: str) -> Option<u64> needs { WinRegSys } {
+    if !std.os.windows() { return Option.None }
+    let sk = wide(subkey)
+    let handle: u64 = 0
+    let rc = WinRegSys.reg_open_key_ex_w(root, sk, 0, KEY_READ | KEY_WOW64_64KEY, mut handle)
+    if rc != ERROR_SUCCESS || handle == 0 { return Option.None }
+    Option.Some(handle)
+}
+
+fn w32_query_arp_str(handle: u64, value: str) -> Option<str> needs { WinRegSys } {
+    let val = wide(value)
+    let buf: Vec<u16> = Vec.filled(4096, 0u16)
+    let kind: u32 = 0
+    let sz: u32 = 8192
+    let rc = WinRegSys.reg_query_value_ex_w(handle, val, 0, mut kind, mut buf, mut sz)
+    if rc != ERROR_SUCCESS { return Option.None }
+    if kind != REG_SZ && kind != REG_EXPAND_SZ && kind != REG_MULTI_SZ { return Option.None }
+    let s = utf16_to_str(buf.view_of())
+    if s.len() == 0 { return Option.None }
+    Option.Some(s)
+}
+
+fn w32_query_arp_u32(handle: u64, value: str) -> Option<u32> needs { WinRegSys } {
+    let val = wide(value)
+    let buf: Vec<u16> = Vec.filled(16, 0u16)
+    let kind: u32 = 0
+    let sz: u32 = 32
+    let rc = WinRegSys.reg_query_value_ex_w(handle, val, 0, mut kind, mut buf, mut sz)
+    if rc != ERROR_SUCCESS || kind != REG_DWORD || sz < 4 { return Option.None }
+    let lo = buf[0].to_u32()
+    let hi = buf[1].to_u32()
+    Option.Some(lo | (hi << 16))
+}
+
+struct ArpKeyTime {
+    key: str,
+    last_write: u64,
+}
+
+/// ARP subkey names with their registry last-write FILETIME (one enum pass;
+/// the FILETIME is the install-date fallback for entries whose ARP/MSI
+/// InstallDate values are absent).
+fn arp_keys_timed(root: u64, subkey: str) -> Vec<ArpKeyTime> needs { WinRegSys } {
+    let out: Vec<ArpKeyTime> = []
+    let .Some(handle) = w32_open_arp_key(root, subkey) else { return out }
+    loop (index: u32 = 0) {
+        let buf: Vec<u16> = []
+        let k: u64 = 0
+        while k < 256 { buf.push(0); k = k + 1 }
+        let cch: u32 = 256
+        let ft: u64 = 0
+        let rc = WinRegSys.reg_enum_key_ex_w(handle, index, mut buf, mut cch, 0, 0, 0, mut ft)
+        if rc != ERROR_SUCCESS { break }
+        let name = utf16_to_str(buf.view_of())
+        if name.len() > 0 && name != "." && name != ".." { out.push(ArpKeyTime { key: name, last_write: ft }) }
+        if out.len() >= 4096 || index + 1 > 4096 { break }
+        continue(index + 1)
+    }
+    let _ = WinRegSys.reg_close_key(handle)
+    out
+}
+
+fn desktop_date(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() == 10 {
+        let sep = std.text.byte(t, 4)
+        if (sep == 45u8 || sep == 47u8) && std.text.byte(t, 7) == sep && t.is_char_boundary(4) && t.is_char_boundary(7) {
+            return parse_arp_date("${t[0..4]}${t[5..7]}${t[8..10]}")
+        }
+    }
+    parse_arp_date(t)
+}
+
+fn pad2(n: u64) -> str {
+    if n < 10u64 { "0$n" } else { "$n" }
+}
+
+/// Registry FILETIME (100ns ticks since 1601-01-01 UTC) -> "YYYY-MM-DD" (UTC).
+/// 0 (absent) -> "". Civil conversion after Howard Hinnant's algorithm.
+fn filetime_date(ft: u64) -> str {
+    let epoch_offset_secs: u64 = 11644473600u64
+    let ticks_per_sec: u64 = 10000000u64
+    if ft < epoch_offset_secs * ticks_per_sec { return "" }
+    let unix_sec = ft / ticks_per_sec - epoch_offset_secs
+    let days = unix_sec / 86400u64
+    let z = days + 719468u64
+    let era = z / 146097u64
+    let doe = z - era * 146097u64
+    let yoe = (doe - doe / 1460u64 + doe / 36524u64 - doe / 146096u64) / 365u64
+    let y = yoe + era * 400u64
+    let doy = doe - (365u64 * yoe + yoe / 4u64 - yoe / 100u64 + doe / 36524u64)
+    let mp = (5u64 * doy + 2u64) / 153u64
+    let d = doy - (153u64 * mp + 2u64) / 5u64 + 1u64
+    let m = if mp < 10u64 { mp + 3u64 } else { mp - 9u64 }
+    let y = if m <= 2u64 { y + 1u64 } else { y }
+    "${y}-${pad2(m)}-${pad2(d)}"
+}
+
+fn desktop_publisher(raw: str) -> str {
+    let p = raw.trim()
+    match p.lower() {
+        "microsoft" | "microsoft corp" | "microsoft corp." | "microsoft corporation" => "Microsoft Corporation"
+        _ => p.clone()
+    }
+}
+
+fn desktop_location(raw: str) -> str needs { WinRegSys } {
+    let p = raw.trim()
+    if p.len() >= 2 && p.starts_with("\"") && p.ends_with("\"") { p = p[1..p.len() - 1].trim() }
+    if p.contains("%") { return win_expand_env(p) }
+    p.clone()
+}
+
+fn desktop_size(raw: str) -> u64 {
+    let t = raw.trim()
+    if t.len() > 10 { return 0 }
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        let b = std.text.byte(t, i)
+        if b < 48u8 || b > 57u8 { return 0 }
+        n = n * 10 + (b - 48u8).to_u64()
+        i = i + 1
+    }
+    if n > 4294967295u64 { return 0 }
+    n * 1024
+}
+
+/// Per-scan MSI fallback cache key: one product-info query per (guid, property).
+pub fn msi_cache_key(guid: str, property: str) -> str {
+    "${guid.trim().lower()}|${property.trim()}"
+}
+
+fn desktop_field_c(raw: str, guid: str, property: str, mut cache: Map<str, str>, bound: u64) -> str needs { WinRegSys } {
+    if raw.trim().len() > 0 || guid.len() == 0 { return raw.trim().clone() }
+    let key = msi_cache_key(guid, property)
+    match cache.lookup(key.clone()) {
+        .Some(v) => v.clone(),
+        .None => {
+            let v = msi_product_info(guid, property).unwrap_or("").trim().clone()
+            if cache.len() < bound { cache.insert(key, v.clone()) }
+            v
+        }
+    }
+}
+
+fn desktop_name_c(label: str, guid: str, mut cache: Map<str, str>, bound: u64) -> str needs { WinRegSys } {
+    let name = desktop_field_c(label, guid, "InstalledProductName", mut cache, bound)
+    if name.len() > 0 && !is_guid_like(name) { return name }
+    desktop_field_c("", guid, "ProductName", mut cache, bound)
+}
+
+fn desktop_name(label: str, guid: str) -> str needs { WinRegSys } {
+    let cache: Map<str, str> = Map.new()
+    desktop_name_c(label, guid, mut cache, autoscale_cache_bound())
+}
+
+/// Linear product-guid lookup over the (lower-guid, guid) slice. A slice
+/// (not a shared Map) is what parallel slice workers can reach, and the
+/// result is identical to the sequential map lookup.
+fn product_guid_in(products: [(str, str)], lower_key: str) -> str {
+    for (k, g) in products {
+        if k == lower_key { return g.clone() }
+    }
+    ""
+}
+
+fn arp_guid(key: str, raw_name: str, products: [(str, str)]) -> str {
+    let by_key = product_guid_in(products, key.lower())
+    if by_key.len() > 0 { return by_key }
+    if !is_guid_like(raw_name) { return "" }
+    let raw = raw_name.trim()
+    let by_name = product_guid_in(products, raw.lower())
+    if by_name.len() > 0 { return by_name }
+    raw.clone()
+}
+
+/// Last `\`-separated segment of a registry source path.
+fn source_leaf(source: str) -> str {
+    let leaf = source.clone()
+    for piece in source.split("\\") { leaf = piece.clone() }
+    leaf
+}
+
+/// ARP guid for named-key MSI entries: subkey leaf, then the product-code
+/// GUID inside UninstallString (MsiExec /X{...}), so InstallLocation can be
+/// populated from MSI product info even when the subkey is a friendly name.
+fn arp_guid_from_uninstall(key: str, raw_name: str, products: [(str, str)], uninstall_string: str) -> str {
+    let g = arp_guid(key, raw_name, products)
+    if g.len() > 0 { return g }
+    guid_from_text(uninstall_string)
+}
+
+fn hex_nibble(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 { return b - 48u8 }
+    if b >= 65u8 && b <= 70u8 { return b - 55u8 }
+    if b >= 97u8 && b <= 102u8 { return b - 87u8 }
+    255u8
+}
+
+/// Windows Installer packed GUID (32 hex chars): reverse byte order in the
+/// first three fields and swap nibbles in every byte. "" for non-GUIDs.
+pub fn packed_guid_hex(guid: str) -> str {
+    let t = guid.trim()
+    if !is_guid_like(t) { return "" }
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < t.len() {
+        let b = std.text.byte(t, i)
+        if b != 45u8 && b != 123u8 && b != 125u8 {
+            if bytes.len() >= 32u64 { return "" }
+            let hi = hex_nibble(b)
+            if hi == 255u8 { return "" }
+            bytes.push(hi)
+        }
+        i = i + 1u64
+    }
+    // Rebuild 16 bytes from nibble pairs in field-reversed order.
+    let raw: Vec<u8> = []
+    let j: u64 = 0
+    while j < 16u64 {
+        raw.push((bytes[j * 2u64] << 4u8) | bytes[j * 2u64 + 1u64])
+        j = j + 1u64
+    }
+    let order: Vec<u64> = [3u64, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15]
+    let hexd = "0123456789ABCDEF"
+    let out: str = ""
+    let k: u64 = 0
+    while k < 16u64 {
+        let byte = raw[order[k]]
+        let swapped = ((byte & 15u8) << 4u8) | (byte >> 4u8)
+        out.push(hexd[(swapped >> 4u8).to_u64()..(swapped >> 4u8).to_u64() + 1u64].clone())
+        out.push(hexd[(swapped & 15u8).to_u64()..(swapped & 15u8).to_u64() + 1u64].clone())
+        k = k + 1u64
+    }
+    out
+}
+
+/// One ARP string value for `app` by its registered source (depth-open only).
+pub fn arp_field_for(app: AppEntry, value: str) -> str needs { WinRegSys } {
+    if app.source.starts_with("Store\\") || app.source.starts_with("MSI\\") { return "" }
+    let root = reg_root_of(app.source.clone())
+    let .Some(r) = root else { return "" }
+    let sub = after_first_sep(app.source.clone(), "\\")
+    if sub.len() == 0u64 { return "" }
+    let .Some(handle) = w32_open_arp_key(r, sub) else { return "" }
+    let v = w32_query_arp_str(handle, value).unwrap_or("")
+    let _ = WinRegSys.reg_close_key(handle)
+    v
+}
+
+/// Raw ARP values for one view/key, exactly as registered (pre-MSI-fallback).
+/// arp_build_entry re-runs the MSI
+/// fallback live, so MSI-derived fields are never frozen from a snapshot.
+/// DisplayIcon / QuietUninstallString stay deferred to depth-open
+/// (arp_field_for) and are not part of the raw row.
+struct ArpRaw {
+    hive: str,
+    sub: str,
+    key: str,
+    last_write: u64,
+    system_component: bool,
+    raw_name: str,
+    uninstall_string: str,
+    publisher_raw: str,
+    manufacturer_raw: str,
+    display_version_raw: str,
+    has_major: bool,
+    major: u64,
+    has_minor: bool,
+    minor: u64,
+    install_location_raw: str,
+    windows_installer: u32,
+    estimated_kb: u32,
+    estimated_str: str,
+    install_date_raw: str,
+}
+
+fn arp_raw_for(root: u64, hive: str, sub: str, key: str, last_write: u64) -> Option<ArpRaw> needs { WinRegSys } {
+    let key_sub = "$sub\\$key"
+    let .Some(handle) = w32_open_arp_key(root, key_sub) else { return Option.None }
+    let system_component = w32_query_arp_u32(handle, "SystemComponent").unwrap_or(0) == 1
+    let raw_name = w32_query_arp_str(handle, "DisplayName").unwrap_or("")
+    let uninstall_string = w32_query_arp_str(handle, "UninstallString").unwrap_or("")
+    let publisher_raw = w32_query_arp_str(handle, "Publisher").unwrap_or("")
+    let manufacturer_raw = w32_query_arp_str(handle, "Manufacturer").unwrap_or("")
+    let display_version_raw = w32_query_arp_str(handle, "DisplayVersion").unwrap_or("")
+    let major_opt = w32_query_arp_u32(handle, "VersionMajor")
+    let minor_opt = w32_query_arp_u32(handle, "VersionMinor")
+    let install_location_raw = w32_query_arp_str(handle, "InstallLocation").unwrap_or("")
+    let wi = w32_query_arp_u32(handle, "WindowsInstaller").unwrap_or(0)
+    let estimated_kb = w32_query_arp_u32(handle, "EstimatedSize").unwrap_or(0)
+    let estimated_str = if estimated_kb > 0 { "" } else { w32_query_arp_str(handle, "EstimatedSize").unwrap_or("") }
+    let install_date_raw = w32_query_arp_str(handle, "InstallDate").unwrap_or("")
+    let _ = WinRegSys.reg_close_key(handle)
+    Option.Some(ArpRaw {
+        hive: hive.clone(),
+        sub: sub.clone(),
+        key: key.clone(),
+        last_write,
+        system_component,
+        raw_name,
+        uninstall_string,
+        publisher_raw,
+        manufacturer_raw,
+        display_version_raw,
+        has_major: major_opt is .Some(_),
+        major: major_opt.unwrap_or(0).to_u64(),
+        has_minor: minor_opt is .Some(_),
+        minor: minor_opt.unwrap_or(0).to_u64(),
+        install_location_raw,
+        windows_installer: wi,
+        estimated_kb,
+        estimated_str,
+        install_date_raw,
+    })
+}
+
+/// Build an AppEntry from raw ARP values, re-running every MSI fallback
+/// live (identical inputs to the former arp_entry_for body, so cold and
+/// warm outputs are the same). None when nameless, exactly as before.
+fn arp_build_entry(raw: ArpRaw, products: [(str, str)], mut cache: Map<str, str>, bound: u64) -> Option<AppEntry> needs { WinRegSys } {
+    let guid = arp_guid_from_uninstall(raw.key.clone(), raw.raw_name.clone(), products, raw.uninstall_string.clone())
+    let label = if is_guid_like(raw.raw_name.clone()) { "" } else { raw.raw_name.clone() }
+    let name = desktop_name_c(label, guid.clone(), mut cache, bound)
+    if name.len() == 0 || is_guid_like(name.clone()) { return Option.None }
+    let vendor0 = desktop_field_c(raw.publisher_raw.clone(), guid.clone(), "Publisher", mut cache, bound)
+    let vendor = if vendor0.len() == 0 { raw.manufacturer_raw.clone() } else { vendor0 }
+    let publisher = desktop_publisher(vendor)
+    let version0 = desktop_field_c(raw.display_version_raw.clone(), guid.clone(), "VersionString", mut cache, bound)
+    let version = if version0.len() == 0 && raw.has_major && raw.has_minor { "${raw.major}.${raw.minor}" } else { version0 }
+    let install_location = desktop_location(desktop_field_c(raw.install_location_raw.clone(), guid.clone(), "InstallLocation", mut cache, bound))
+    let size_bytes = if raw.estimated_kb > 0 { kb_to_bytes(raw.estimated_kb) } else { desktop_size(raw.estimated_str.clone()) }
+    let date0 = desktop_date(raw.install_date_raw.clone())
+    let install_date = if date0.len() > 0u64 {
+        date0
+    } else if guid.len() > 0u64 {
+        let d = desktop_date(desktop_field_c("", guid.clone(), "InstallDate", mut cache, bound))
+        if d.len() > 0u64 { d } else { filetime_date(raw.last_write) }
+    } else { filetime_date(raw.last_write) }
+    Option.Some(AppEntry {
+        name,
+        publisher,
+        version,
+        install_location,
+        display_icon: "",
+        uninstall_string: raw.uninstall_string.clone(),
+        quiet_uninstall: "",
+        system_component: raw.system_component,
+        msi: raw.windows_installer == 1,
+        source: "${raw.hive}\\${raw.sub}\\${raw.key}",
+        size_bytes,
+        install_date,
+        install_time: raw.last_write,
+    })
+}
+
+/// One ARP view/key -> AppEntry (None when unreadable or nameless). Shared by
+/// the sequential scan and every parallel slice so outputs are identical;
+/// `bound` caps the per-scan MSI fallback cache (see autoscale_bound_for).
+fn arp_entry_for(root: u64, hive: str, sub: str, key: str, last_write: u64, products: [(str, str)], mut cache: Map<str, str>, bound: u64) -> Option<AppEntry> needs { WinRegSys } {
+    let .Some(raw) = arp_raw_for(root, hive, sub, key, last_write) else { return Option.None }
+    arp_build_entry(raw, products, mut cache, bound)
+}
+
+/// Enumerate Add/Remove Programs entries from all four registry views plus MSI products.
+/// ARP entries are matched to MSI products by GUID so each app appears once with a friendly name.
+pub fn scan_arp() -> Vec<AppEntry> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, WinRegSys } {
+    let guids = msi_product_guids()
+    let products: Vec<(str, str)> = []
+    for guid in guids { products.push((guid.lower(), guid.clone())) }
+    let bound = autoscale_cache_bound()
+    let msi_cache: Map<str, str> = Map.new()
+    let apps: Vec<AppEntry> = []
+    for (root, hive, sub) in arp_locations() {
+        for kt in arp_keys_timed(root, sub) {
+            match arp_entry_for(root, hive, sub, kt.key, kt.last_write, products.view_of(), mut msi_cache, bound) {
+                .Some(a) => apps.push(a),
+                .None => {}
+            }
+        }
+    }
+    finish_arp_scan(move apps, guids, products.view_of(), bound)
+}
+
+/// Shared scan tail: mark MSI guids represented by ARP entries, dedupe, then
+/// append products with no ARP entry. Sequential and parallel scans converge
+/// here so their outputs are identical.
+fn finish_arp_scan(move apps: Vec<AppEntry>, guids: Vec<str>, products: [(str, str)], bound: u64) -> Vec<AppEntry> needs { WinRegSys } {
+    let represented: Set<str> = Set.new()
+    for app in apps {
+        let guid = arp_guid_from_uninstall(source_leaf(app.source.clone()), app.name.clone(), products, app.uninstall_string.clone())
+        if guid.len() > 0 { represented.insert(guid.lower()) }
+    }
+    let msi_cache: Map<str, str> = Map.new()
+    let unique: Vec<AppEntry> = []
+    let seen: std.Map<str, u64> = std.Map.new()
+    for app in apps {
+        let loc = app.install_location.trim().lower()
+        let key = if loc.len() > 0 {
+            "${app.name.trim().lower()}|${app.version.trim().lower()}|$loc"
+        } else {
+            "${app.name.trim().lower()}|${app.version.trim().lower()}|${app.source.lower()}"
+        }
+        match seen.lookup(key) {
+            .Some(at) => {
+                let old = unique[at]
+                if (old.system_component && !app.system_component) || (old.system_component == app.system_component && (app.size_bytes > old.size_bytes || (app.msi && !old.msi))) {
+                    unique[at] = app.clone()
+                }
+            }
+            .None => {
+                seen.insert(key.clone(), unique.len())
+                unique.push(app.clone())
+            }
+        }
+    }
+    apps = unique
+    let name_set: Set<str> = Set.new()
+    for a in apps { name_set.insert(norm_path(a.name).lower()) }
+    for guid in guids {
+        if represented.contains(guid.lower()) { continue }
+        let name = desktop_name_c("", guid.clone(), mut msi_cache, bound)
+        if name.len() == 0 || is_guid_like(name) || name_set.contains(norm_path(name).lower()) { continue }
+        apps.push(AppEntry {
+            name,
+            publisher: desktop_publisher(desktop_field_c("", guid.clone(), "Publisher", mut msi_cache, bound)),
+            version: desktop_field_c("", guid.clone(), "VersionString", mut msi_cache, bound),
+            install_location: desktop_location(desktop_field_c("", guid.clone(), "InstallLocation", mut msi_cache, bound)),
+            display_icon: "",
+            uninstall_string: "",
+            quiet_uninstall: "",
+            msi: true,
+            source: "MSI\\$guid",
+            size_bytes: 0,
+            install_date: desktop_date(desktop_field_c("", guid.clone(), "InstallDate", mut msi_cache, bound)),
+        })
+    }
+    apps
+}
+
+/// Legacy inventory-cache cleanup. Builds before the cache removal wrote
+/// %LOCALAPPDATA%\Bleed\cache\inventory.tsv. Warm reuse measured slower
+/// than the live parallel ARP reads on the reference machine (cache
+/// load/parse overhead exceeds the saved registry value reads), so the
+/// cache is gone; a stale file from an older build is deleted here instead
+/// of lingering as an unowned leftover. Failure never fails a scan.
+fn cache_dir() -> str needs { WinRegSys } {
+    let base = env_var("LOCALAPPDATA").unwrap_or("")
+    if base.len() < 3u64 { return "" }
+    let root = norm_path(base.clone())
+    if root.ends_with("\\") { "${root}Bleed\\cache" } else { "$root\\Bleed\\cache" }
+}
+
+fn sweep_legacy_cache() needs { WinRegSys, WinNativeSys, std.sys.Fs } {
+    let dir = cache_dir()
+    if dir.len() == 0u64 { return }
+    let listing = try { std.sys.Fs.list(dir.clone())? } catch { std.sys.IoError { .. } => [] }
+    for e in listing {
+        if e.name == "inventory.tsv" || e.name.contains(".tmp-") {
+            let p = if dir.ends_with("\\") { "${dir}${e.name}" } else { "$dir\\${e.name}" }
+            let _ = WinNativeSys.delete_file(wide(p))
+        }
+    }
+}
+
+struct ArpItem {
+    root: u64,
+    hive: str,
+    sub: str,
+    key: str,
+    last_write: u64,
+}
+
+struct ArpSlice {
+    items: Vec<ArpItem>,
+    products: Vec<(str, str)>,
+}
+
+/// One parallel slice: converts its items in order with a private MSI cache
+/// (same values as the shared sequential cache; the bound only skips inserts).
+fn arp_slice_entries(slice: ArpSlice) -> Vec<Option<AppEntry>> needs { WinRegSys } {
+    let bound = autoscale_cache_bound()
+    let cache: Map<str, str> = Map.new()
+    let out: Vec<Option<AppEntry>> = []
+    for item in slice.items {
+        out.push(arp_entry_for(item.root, item.hive, item.sub, item.key, item.last_write, slice.products.view_of(), mut cache, bound))
+    }
+    out
+}
+
+/// Auto-scaled ARP scan (owner P0): worker count derives from GetSystemInfo
+/// logical processors (clamp(cores-1, 1, 32), BLEED_WORKERS overrides), cache
+/// bounds from physical RAM, and slice sizes from measured first-slice
+/// throughput (items/sec x 4ms target slice latency, clamped). A measured
+/// first slice runs sequentially, the remainder runs order-preserving parallel
+/// slices, and both paths converge in finish_arp_scan, so 1-worker and
+/// auto outputs are identical.
+pub fn scan_arp_parallel() -> Vec<AppEntry> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys, std.tasks.Tasks } {
+    if !std.os.windows() { return scan_arp() }
+    let guids = msi_product_guids()
+    let products: Vec<(str, str)> = []
+    for guid in guids { products.push((guid.lower(), guid.clone())) }
+    let items: Vec<ArpItem> = []
+    for (root, hive, sub) in arp_locations() {
+        for kt in arp_keys_timed(root, sub.clone()) {
+            items.push(ArpItem { root, hive: hive.clone(), sub: sub.clone(), key: kt.key.clone(), last_write: kt.last_write })
+        }
+    }
+    let bound = autoscale_cache_bound()
+    // No inventory cache: every item is read live (ARP value reads are
+    // cheaper than the parse cost of a snapshot file — measured slower
+    // warm on the reference machine). A stale cache file from an older
+    // build is swept once; results assemble in enum order so 1-worker
+    // and auto outputs converge identically in finish_arp_scan.
+    sweep_legacy_cache()
+    let results: Vec<Option<AppEntry>> = []
+    let zi: u64 = 0
+    while zi < items.len() { results.push(Option.None); zi = zi + 1u64 }
+    let misses: Vec<ArpItem> = []
+    let miss_ix: Vec<u64> = []
+    let ix: u64 = 0
+    while ix < items.len() { misses.push(items[ix].clone()); miss_ix.push(ix); ix = ix + 1u64 }
+    let workers = autoscale_workers()
+    if workers <= 1u64 {
+        let miss_msi: Map<str, str> = Map.new()
+        let mi: u64 = 0
+        while mi < misses.len() {
+            let item = misses[mi].clone()
+            results[miss_ix[mi]] = arp_entry_for(item.root, item.hive, item.sub, item.key, item.last_write, products.view_of(), mut miss_msi, bound)
+            mi = mi + 1u64
+        }
+    } else if misses.len() > 0u64 {
+        let probe_n = if misses.len() < 32u64 { misses.len() } else { 32u64 }
+        let miss_msi: Map<str, str> = Map.new()
+        let started = std.sys.Clock.now()
+        let pi: u64 = 0
+        while pi < probe_n {
+            let item = misses[pi].clone()
+            results[miss_ix[pi]] = arp_entry_for(item.root, item.hive, item.sub, item.key, item.last_write, products.view_of(), mut miss_msi, bound)
+            pi = pi + 1u64
+        }
+        let elapsed = elapsed_ms_from_ns(started, std.sys.Clock.now())
+        let chunk = autoscale_chunk_for(probe_n, elapsed, 4u64)
+        let slices: Vec<ArpSlice> = []
+        let si: u64 = probe_n
+        while si < misses.len() {
+            let end = if si + chunk < misses.len() { si + chunk } else { misses.len() }
+            let slice_items: Vec<ArpItem> = []
+            let ji: u64 = si
+            while ji < end {
+                slice_items.push(misses[ji].clone())
+                ji = ji + 1u64
+            }
+            slices.push(ArpSlice { items: slice_items, products: products.clone() })
+            si = end
+        }
+        if slices.len() > 0u64 {
+            let gi: u64 = probe_n
+            for part in std.tasks.par_map(slices.view_of(), |slice| -> Vec<Option<AppEntry>> { arp_slice_entries(slice) }) {
+                for entry in part {
+                    results[miss_ix[gi]] = entry.clone()
+                    gi = gi + 1u64
+                }
+            }
+        }
+    }
+    let raw_list: Vec<AppEntry> = []
+    for r in results {
+        match r.clone() {
+            .Some(a) => raw_list.push(a),
+            .None => {}
+        }
+    }
+    finish_arp_scan(move raw_list, guids, products.view_of(), bound)
+}
+
+fn w32_join(dir: str, leaf: str) -> str {
+    let d = norm_path(dir)
+    if d.ends_with("\\") { "$d$leaf" } else { "$d\\$leaf" }
+}
+
+fn scan_shortcut_dir_depth(dir: str, token_apps: Vec<(AppEntry, Vec<str>)>, mut ctx: ScanCtx, depth: u64) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Fs, std.sys.Env } {
+    ctx.surfaces = ctx.surfaces + 1
+    if is_protected(dir.clone()) && !at_or_under_shortcut_root(dir.clone()) { return 0 }
+    let listing = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    let count: u64 = 0
+    for e in listing {
+        if ctx.findings.len() >= W32_MAX_FINDINGS { break }
+        let full = w32_join(dir, e.name)
+        if !e.name.lower().ends_with(".lnk") {
+            // Recursive vendor subfolders (Start Menu / Desktop): matched
+            // shortcuts nest folders deep; bound matches the trace.c
+            // shortcut walk (TRACE_MAX_DEPTH = 4).
+            if depth < 4u64 && !e.name.starts_with(".") {
+                let is_dir = path_attrs_raw(full.clone()) is .Some(attr) && (attr & 1040u32) == FILE_ATTRIBUTE_DIRECTORY
+                if is_dir && (!is_protected(full.clone()) || at_or_under_shortcut_root(full.clone())) {
+                    count = count + scan_shortcut_dir_depth(full, token_apps, mut ctx, depth + 1u64)
+                }
+            }
+            continue
+        }
+        if is_protected(full.clone()) && !under_shortcut_root(full.clone()) { continue }
+        count = count + 1
+        let leaf_lower = e.name[0..e.name.len() - 4].lower()
+        for (app, toks) in token_apps {
+            if app.name.len() < 3 { continue }
+            if matches_tokens_lower(leaf_lower, toks) || same_name(leaf_lower, app.name) {
+                push_finding_c(mut ctx, app.name, FindingKind.Shortcut, full, "Shortcut in $dir", Risk.Moderate, Confidence.Likely)
+                break
+            }
+        }
+    }
+    count
+}
+
+fn scan_shortcut_dir(dir: str, token_apps: Vec<(AppEntry, Vec<str>)>, mut ctx: ScanCtx) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Fs, std.sys.Env } {
+    scan_shortcut_dir_depth(dir, token_apps, mut ctx, 0u64)
+}
+
+fn scan_app_paths(mut ctx: ScanCtx, token_apps: Vec<(AppEntry, Vec<str>)>) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Env } {
+    let checked: u64 = 0
+    for (root, hive, sub) in [
+        (HKEY_LOCAL_MACHINE, "HKLM", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths"),
+        (HKEY_CURRENT_USER, "HKCU", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths"),
+    ] {
+        checked = checked + 1
+        ctx.surfaces = ctx.surfaces + 1
+        let base = "$hive\\$sub"
+        for key in list_reg_keys(root, sub) {
+            if ctx.findings.len() >= W32_MAX_FINDINGS { break }
+            let leaf = if key.lower().ends_with(".exe") { key[0..key.len() - 4].lower() } else { key.lower() }
+            if leaf.len() < 3 { continue }
+            let reg_path = "$base\\$key"
+            for (app, toks) in token_apps {
+                if app.name.len() < 3 { continue }
+                if matches_tokens_lower(leaf, toks) || same_name(leaf, app.name) {
+                    let val = read_reg_str(root, "$sub\\$key", "").unwrap_or("")
+                    let conf = if same_name(leaf, app.name) { Confidence.Verified } else { Confidence.Likely }
+                    push_finding_c(mut ctx, app.name, FindingKind.Registry, reg_path, "App Paths: $val", Risk.Moderate, conf)
+                    break
+                }
+            }
+        }
+    }
+    checked
+}
+
+fn all_tokens(apps: Vec<AppEntry>, rules: Vec<Rule>) -> Vec<str> needs { std.sys.Env } {
+    let toks_all: Vec<str> = []
+    for app in apps {
+        for t in app_tokens(app) {
+            // Global sweep union stays candidate-side stopworded: a weak
+            // token (core/node/rust/edge) from one app must not flag every
+            // same-named foreign service for all apps. Per-app scans keep
+            // their own weak tokens via app_tokens.
+            if weak_stopword(t) { continue }
+            if !toks_all.contains(t) { toks_all.push(t.clone()) }
+        }
+    }
+    for rule in rules {
+        if !safe_rule(rule) { continue }
+        for t in words(rule.match_name) {
+            if !toks_all.contains(t) { toks_all.push(t.clone()) }
+        }
+    }
+    toks_all
+}
+
+fn scan_software_roots(mut ctx: ScanCtx, toks_all: Vec<str>) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Env } {
+    let checked: u64 = 0
+    for (root, hive) in [(HKEY_LOCAL_MACHINE, "HKLM"), (HKEY_CURRENT_USER, "HKCU")] {
+        checked = checked + 1
+        ctx.surfaces = ctx.surfaces + 1
+        for key in list_reg_keys(root, "SOFTWARE") {
+            if ctx.findings.len() >= W32_MAX_FINDINGS { break }
+            if matches_tokens_lower(key.lower(), toks_all) {
+                push_finding_c(mut ctx, key, FindingKind.Registry, "$hive\\SOFTWARE\\$key", "Software root key match", Risk.Moderate, Confidence.Likely)
+            }
+        }
+    }
+    checked
+}
+
+/// Every Run/RunOnce autostart surface: HKLM+HKCU, native+WOW64, Run+RunOnce.
+pub fn run_key_paths() -> Vec<str> {
+    [
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+        "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+        "HKCU\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "HKCU\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+    ]
+}
+
+fn run_key_roots() -> Vec<(u64, str, str)> {
+    let out: Vec<(u64, str, str)> = []
+    for p in run_key_paths() {
+        if p.starts_with("HKLM\\") {
+            out.push((HKEY_LOCAL_MACHINE, "HKLM", p[5..].clone()))
+        } else {
+            out.push((HKEY_CURRENT_USER, "HKCU", p[5..].clone()))
+        }
+    }
+    out
+}
+
+fn scan_run_keys(mut ctx: ScanCtx, apps: Vec<AppEntry>) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Env } {
+    let checked: u64 = 0
+    let count: u64 = 0
+    for (root, hive, sub) in run_key_roots() {
+        checked = checked + 1
+        ctx.surfaces = ctx.surfaces + 1
+        let base = "$hive\\$sub"
+        for app in apps {
+            if count >= W32_MAX_APPS_EXPAND { break }
+            let names: Vec<str> = [app.name.trim().clone()]
+            for c in candidate_exe_names(app) { names.push(c.clone()) }
+            for cand in names {
+                if cand.len() < 3 { continue }
+                let val = read_reg_str(root, sub, cand)
+                if val is .Some(cmd) {
+                    let conf = if cand == app.name.trim() { Confidence.Verified } else { Confidence.Likely }
+                    push_finding_c(mut ctx, app.name, FindingKind.Registry, "$base\\$cand", "Run entry: $cmd", Risk.Moderate, conf)
+                    count = count + 1
+                    break
+                }
+            }
+        }
+    }
+    checked
+}
+
+fn scan_services_and_tasks(mut ctx: ScanCtx, toks_all: Vec<str>) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Env } {
+    ctx.surfaces = ctx.surfaces + 2
+    let svc_sub = "SYSTEM\\CurrentControlSet\\Services"
+    for key in list_reg_keys(HKEY_LOCAL_MACHINE, svc_sub) {
+        if ctx.findings.len() >= W32_MAX_FINDINGS { break }
+        if matches_tokens_lower(key.lower(), toks_all) {
+            push_finding_c(mut ctx, key, FindingKind.Service, "HKLM\\$svc_sub\\$key", "Service registry entry", Risk.Moderate, Confidence.Likely)
+        }
+    }
+    let task_sub = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree"
+    for key in list_reg_keys(HKEY_LOCAL_MACHINE, task_sub) {
+        if ctx.findings.len() >= W32_MAX_FINDINGS { break }
+        if matches_tokens_lower(key.lower(), toks_all) {
+            push_finding_c(mut ctx, key, FindingKind.Task, "HKLM\\$task_sub\\$key", "Scheduled task registry entry", Risk.Moderate, Confidence.Likely)
+        }
+    }
+    2
+}
+
+fn scan_mui_cache(mut ctx: ScanCtx, apps: Vec<AppEntry>) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Env } {
+    let sub = "SOFTWARE\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache"
+    let checked: u64 = 0
+    for app in apps {
+        if checked >= W32_MAX_APPS_EXPAND { break }
+        let loc = norm_path(win_expand_env(app.install_location.clone()))
+        if loc.len() < 3 || is_protected(loc) { continue }
+        for exe in candidate_exe_names(app) {
+            let value = "$loc\\$exe"
+            checked = checked + 1
+            ctx.surfaces = ctx.surfaces + 1
+            let got = read_reg_str(HKEY_CURRENT_USER, sub, value)
+            if got is .Some(v) {
+                push_finding_c(mut ctx, app.name, FindingKind.Registry, "HKCU\\$sub\\$value", "MUI cache: $v", Risk.Moderate, Confidence.Verified)
+                break
+            }
+        }
+    }
+    1
+}
+
+fn after_first_sep(s: str, sep: str) -> str {
+    let at = s.find_from(sep, 0) ?? s.len()
+    if at >= s.len() { return "" }
+    s[at + sep.len()..].clone()
+}
+
+fn reg_root_of(s: str) -> Option<u64> {
+    let l = s.lower()
+    if l.starts_with("hklm\\") || l.starts_with("hkey_local_machine\\") { return Option.Some(HKEY_LOCAL_MACHINE) }
+    if l.starts_with("hkcu\\") || l.starts_with("hkey_current_user\\") { return Option.Some(HKEY_CURRENT_USER) }
+    if l.starts_with("hkcr\\") || l.starts_with("hkey_classes_root\\") { return Option.Some(HKEY_CLASSES_ROOT) }
+    Option.None
+}
+
+fn expand_rules_sites(mut ctx: ScanCtx, rules: Vec<Rule>) -> u64 needs { WinNativeSys, WinRegSys, std.sys.Env } {
+    let checked: u64 = 0
+    for rule in rules {
+        if !safe_rule(rule) { continue }
+        for p in rule.paths {
+            if checked >= W32_MAX_FINDINGS { break }
+            let expanded = norm_path(win_expand_env(p.clone()))
+            checked = checked + 1
+            ctx.surfaces = ctx.surfaces + 1
+            if is_protected(expanded) { continue }
+            if path_exists(expanded) {
+                push_finding_c(mut ctx, rule.display, FindingKind.File, expanded, "Rule ${rule.id}: $p", rule.risk, Confidence.Verified)
+            }
+        }
+        for k in rule.registry_keys {
+            if checked >= W32_MAX_FINDINGS { break }
+            checked = checked + 1
+            ctx.surfaces = ctx.surfaces + 1
+            let root = reg_root_of(k)
+            if root is .Some(h) {
+                let sub = after_first_sep(k, "\\")
+                if sub.len() > 0 && reg_key_exists(h, sub) {
+                    push_finding_c(mut ctx, rule.display, FindingKind.Registry, k, "Rule ${rule.id}: $k", rule.risk, Confidence.Verified)
+                }
+            }
+        }
+    }
+    checked
+}
+
+/// Public Desktop folder from the PUBLIC environment root.
+/// (ProgramData has no Public Desktop child; the real folder is
+/// %PUBLIC%\Desktop, e.g. C:\Users\Public\Desktop.)
+pub fn public_desktop_dir() -> str needs { std.sys.Env } {
+    let public = std.sys.Env.var("PUBLIC") ?? ""
+    if public.len() == 0u64 { return "" }
+    norm_path("$public\\Desktop")
+}
+
+/// Current user's Desktop folder.
+pub fn user_desktop_dir() -> str needs { std.sys.Env } {
+    let profile = std.sys.Env.var("USERPROFILE") ?? ""
+    if profile.len() == 0u64 { return "" }
+    norm_path("$profile\\Desktop")
+}
+
+/// Shell-known desktop folder via the native folder API (localized and
+/// redirection-aware); which: 0 = current user, 1 = common/public.
+pub fn known_desktop_dir(which: u8) -> str needs { WinNativeSys } {
+    if !std.os.windows() { return "" }
+    let buf: Vec<u16> = Vec.filled(1024, 0u16)
+    if WinNativeSys.desktop_dir(which.to_i32(), mut buf, 1024u32) != 1 { return "" }
+    let s = utf16_to_str(buf.view_of())
+    if s.trim().len() == 0u64 { "" } else { norm_path(s) }
+}
+
+/// Desktop roots used as finding surfaces (public + current user), unfiltered.
+/// Known-folder API first, %PUBLIC%/%USERPROFILE% env as fallback.
+pub fn desktop_dirs() -> Vec<str> needs { std.sys.Env, WinNativeSys } {
+    let out: Vec<str> = []
+    for d in [known_desktop_dir(1u8), known_desktop_dir(0u8), public_desktop_dir(), user_desktop_dir()] {
+        let p = norm_path(d.clone())
+        if p.len() > 0u64 && !out.contains(p.clone()) { out.push(p) }
+    }
+    out
+}
+
+/// Explicit shortcut enumeration roots (per-user + common Start Menu
+/// Programs and both Desktops). These roots live under protected trees
+/// (Roaming\Microsoft, ProgramData\Microsoft, Desktop), so the blanket
+/// protected gate must not exclude them: shortcut findings under them
+/// are user-reviewed and the cleaner applies its own precise guard.
+fn shortcut_root_dirs() -> Vec<str> needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    let dirs: Vec<str> = []
+    let appdata = env_var("APPDATA").unwrap_or("")
+    let progdata = env_var("PROGRAMDATA").unwrap_or("")
+    if appdata.len() > 0 { dirs.push("$appdata\\Microsoft\\Windows\\Start Menu\\Programs") }
+    if progdata.len() > 0 {
+        dirs.push("$progdata\\Microsoft\\Windows\\Start Menu\\Programs")
+    }
+    for d in desktop_dirs() { dirs.push(d.clone()) }
+    let out: Vec<str> = []
+    for d in dirs {
+        let p = norm_path(d)
+        if p.len() > 0u64 && !out.contains(p.clone()) { out.push(p) }
+    }
+    out
+}
+
+fn under_shortcut_root(path: str) -> bool needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    let p = path.lower()
+    for r in shortcut_root_dirs() {
+        let root = r.lower()
+        // Strictly below the root: a shell root itself is never a candidate.
+        if p.starts_with("$root\\") { return true }
+    }
+    false
+}
+
+/// Walk permission: the root dir itself may be entered (candidates inside
+/// it must still pass the strict under_shortcut_root test).
+fn at_or_under_shortcut_root(path: str) -> bool needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    let p = path.lower()
+    for r in shortcut_root_dirs() {
+        let root = r.lower()
+        if p == root || p.starts_with("$root\\") { return true }
+    }
+    false
+}
+
+fn shortcut_dirs() -> Vec<str> needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    shortcut_root_dirs()
+}
+
+/// Exact folder leaf for ownership-verified AppData / ProgramData matching.
+/// Generic/shared leaves (Programs, Cache, Desktop, ...) are never
+/// app-specific folder candidates, whatever the app is called.
+fn exact_name_leaf(name: str) -> str {
+    let t = name.trim()
+    if t.len() < 3 || t.len() > 96 { return "" }
+    if t.contains("\\") || t.contains("/") || t.contains(":") || t.contains("..") || t.starts_with(".") || t.ends_with(".") || t.ends_with(" ") { return "" }
+    for bad in ["<", ">", "\"", "|", "?", "*"] { if t.contains(bad) { return "" } }
+    if generic_shared_leaf(t.clone()) { return "" }
+    t
+}
+
+/// Generic/shared folder leaves no single app owns (shared roots and
+/// suite parents). An InstallLocation ending in one is a parent folder
+/// holding many apps, never one app's install dir.
+fn generic_shared_leaf(leaf: str) -> bool {
+    let lower = leaf.trim().lower()
+    for generic in ["programs", "microsoft", "windows", "common files", "temp", "cache", "software", "data", "appdata", "local", "roaming", "desktop", "downloads", "documents", "pictures", "videos", "music", "start menu", "startup", "users", "public", "default"] {
+        if lower == generic { return true }
+    }
+    false
+}
+
+/// True when the final path segment of `p` is a generic/shared leaf.
+fn install_leaf_generic(p: str) -> bool {
+    let parts = p.split("\\")
+    let i: u64 = parts.len()
+    if i == 0 { return false }
+    // Last non-empty segment (trailing separators carry no leaf).
+    let j: u64 = i
+    while j > 0 {
+        let seg = parts[j - 1].clone()
+        if seg.trim().len() > 0u64 {
+            // A lone drive segment ("C:") is a drive root, hence shared.
+            if j == 1 && seg.len() == 2 && seg.ends_with(":") { return true }
+            return generic_shared_leaf(seg)
+        }
+        j = j - 1
+    }
+    false
+}
+
+/// Exact InstallLocation path for an app, expanded and normalized; empty when missing or protected.
+pub fn install_location_of(app: AppEntry) -> str needs { std.sys.Env } {
+    let raw = app.install_location.trim()
+    if raw.len() < 3 { return "" }
+    let p = norm_path(expand_env(raw))
+    if is_protected(p) || install_leaf_generic(p.clone()) { return "" }
+    p
+}
+
+/// Exact-name folders under LOCALAPPDATA, APPDATA and PROGRAMDATA for one app name.
+pub fn exact_name_folders(name: str) -> Vec<str> needs { std.sys.Env } {
+    let leaf = exact_name_leaf(name)
+    if leaf.len() < 3 { return [] }
+    let out: Vec<str> = []
+    for key in ["LOCALAPPDATA", "APPDATA", "PROGRAMDATA"] {
+        let raw = std.sys.Env.var(key) ?? ""
+        if raw.trim().len() < 3 { continue }
+        let root = norm_path(raw)
+        if is_protected_tree(root.clone()) { continue }
+        let p = w32_join(root, leaf)
+        if !is_protected(p) && !out.contains(p) { out.push(p) }
+    }
+    out
+}
+
+/// Known cache subfolders under LOCALAPPDATA\\<exact app name>.
+pub fn app_cache_paths(name: str) -> Vec<str> needs { std.sys.Env } {
+    let leaf = exact_name_leaf(name)
+    if leaf.len() < 3 { return [] }
+    let raw = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if raw.trim().len() < 3 { return [] }
+    let base = w32_join(norm_path(raw), leaf)
+    if is_protected(base) { return [] }
+    let out: Vec<str> = []
+    for sub in ["Cache", "Code Cache", "GPUCache", "CachedData"] {
+        let p = w32_join(base, sub)
+        if !is_protected(p) { out.push(p) }
+    }
+    out
+}
+
+/// Ownership-declared cache paths from matching conservative rules.
+pub fn rule_paths_for(app: AppEntry, rules: Vec<Rule>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for r in matching_rules(app, rules) {
+        for raw in r.paths {
+            let p = norm_path(expand_env(raw))
+            if !is_protected(p) && !out.contains(p) { out.push(p) }
+        }
+    }
+    out
+}
+
+/// Pure ownership-verified path surface: ARP/MSI, InstallLocation, exact-name AppData/ProgramData
+/// folders, per-app cache paths and rule-declared cache paths. Every finding carries a risk and a
+/// confidence label, passes is_protected, dedup and the finding cap.
+/// Environment snapshot for one scan: protected roots and normalized AppData roots are
+/// read once instead of once per candidate path.
+struct ScanEnv {
+    protected: ProtectedRoots,
+    local_root: str,
+    roaming_root: str,
+    programdata_root: str,
+    local_ok: bool,
+    roaming_ok: bool,
+    programdata_ok: bool,
+}
+
+fn scan_env() -> ScanEnv needs { std.sys.Env } {
+    let protected = protected_roots()
+    let local_raw = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    let roaming_raw = std.sys.Env.var("APPDATA") ?? ""
+    let pd_raw = std.sys.Env.var("PROGRAMDATA") ?? ""
+    let local_root = if local_raw.trim().len() >= 3 { norm_path(local_raw) } else { "" }
+    let roaming_root = if roaming_raw.trim().len() >= 3 { norm_path(roaming_raw) } else { "" }
+    let programdata_root = if pd_raw.trim().len() >= 3 { norm_path(pd_raw) } else { "" }
+    let local_ok = local_root.len() > 0 && !is_protected_tree_with(local_root.clone(), protected.clone())
+    let roaming_ok = roaming_root.len() > 0 && !is_protected_tree_with(roaming_root.clone(), protected.clone())
+    let programdata_ok = programdata_root.len() > 0 && !is_protected_tree_with(programdata_root.clone(), protected.clone())
+    ScanEnv {
+        protected,
+        local_root,
+        roaming_root,
+        programdata_root,
+        local_ok,
+        roaming_ok,
+        programdata_ok,
+    }
+}
+
+fn exact_name_folders_in(name: str, env: ScanEnv) -> Vec<str> {
+    let leaf = exact_name_leaf(name)
+    if leaf.len() < 3 { return [] }
+    let out: Vec<str> = []
+    if env.local_ok {
+        let p = w32_join(env.local_root.clone(), leaf.clone())
+        if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+    }
+    if env.roaming_ok {
+        let p = w32_join(env.roaming_root.clone(), leaf.clone())
+        if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+    }
+    if env.programdata_ok {
+        let p = w32_join(env.programdata_root.clone(), leaf.clone())
+        if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+    }
+    out
+}
+
+fn app_cache_paths_in(name: str, env: ScanEnv) -> Vec<str> {
+    let leaf = exact_name_leaf(name)
+    if leaf.len() < 3 || env.local_root.len() == 0 { return [] }
+    let base = w32_join(env.local_root.clone(), leaf)
+    if is_protected_with(base.clone(), env.protected) { return [] }
+    let out: Vec<str> = []
+    for sub in ["Cache", "Code Cache", "GPUCache", "CachedData"] {
+        let p = w32_join(base, sub)
+        if !is_protected_with(p.clone(), env.protected) { out.push(p) }
+    }
+    out
+}
+
+fn install_location_of_in(app: AppEntry, env: ScanEnv) -> str needs { std.sys.Env } {
+    let raw = app.install_location.trim()
+    if raw.len() < 3 { return "" }
+    let p = norm_path(expand_env(raw))
+    if is_protected_with(p.clone(), env.protected) || install_leaf_generic(p.clone()) { return "" }
+    p
+}
+
+fn rule_paths_for_in(app: AppEntry, rules: Vec<Rule>, env: ScanEnv) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for r in matching_rules(app, rules) {
+        for raw in r.paths {
+            let p = norm_path(expand_env(raw))
+            if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+        }
+    }
+    out
+}
+
+/// Candidate paths for one app: InstallLocation, exact-name AppData/ProgramData folders,
+/// known LocalAppData caches and matched rule paths. Computed once per scan so present
+/// discovery and finding emission do not repeat environment, protection and rule work.
+struct AppSurfaces {
+    loc: str,
+    dirs: Vec<str>,
+    caches: Vec<str>,
+    rules: Vec<str>,
+}
+
+/// Publisher-nested (<Root>\<Publisher>\<App>) and per-user Programs
+/// (%LOCALAPPDATA%\Programs\<App>) folders with exact-name guards.
+pub fn publisher_nested_folders(name: str, publisher: str) -> Vec<str> needs { std.sys.Env } {
+    let env = scan_env()
+    publisher_nested_folders_in(name, publisher, env)
+}
+
+fn publisher_nested_folders_in(name: str, publisher: str, env: ScanEnv) -> Vec<str> {
+    let leaf = exact_name_leaf(name)
+    if leaf.len() < 3 { return [] }
+    let pub_leaf = exact_name_leaf(publisher)
+    let out: Vec<str> = []
+    if env.local_ok {
+        let p = w32_join(w32_join(env.local_root.clone(), "Programs"), leaf.clone())
+        if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+    }
+    if pub_leaf.len() >= 3 {
+        if env.local_ok {
+            let p = w32_join(w32_join(env.local_root.clone(), pub_leaf.clone()), leaf.clone())
+            if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+        }
+        if env.roaming_ok {
+            let p = w32_join(w32_join(env.roaming_root.clone(), pub_leaf.clone()), leaf.clone())
+            if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+        }
+        if env.programdata_ok {
+            let p = w32_join(w32_join(env.programdata_root.clone(), pub_leaf.clone()), leaf.clone())
+            if !is_protected_with(p.clone(), env.protected) && !out.contains(p.clone()) { out.push(p) }
+        }
+    }
+    out
+}
+
+fn app_surfaces(app: AppEntry, rules: Vec<Rule>, env: ScanEnv) -> AppSurfaces needs { std.sys.Env } {
+    let dirs: Vec<str> = exact_name_folders_in(app.name.clone(), env)
+    for d in publisher_nested_folders_in(app.name.clone(), app.publisher.clone(), env) {
+        if !dirs.contains(d.clone()) { dirs.push(d.clone()) }
+    }
+    AppSurfaces {
+        loc: install_location_of_in(app, env),
+        dirs,
+        caches: app_cache_paths_in(app.name, env),
+        rules: rule_paths_for_in(app, rules, env),
+    }
+}
+
+fn universal_path_findings_for(
+    apps: Vec<AppEntry>,
+    surfaces: Vec<AppSurfaces>,
+    present: Vec<str>,
+) -> Vec<Finding> needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    let ctx = ScanCtx.new()
+    let exists: Set<str> = Set.new()
+    for p in present { exists.insert(norm_path(p).lower()) }
+    for app in apps {
+        push_finding_c(mut ctx, app.name, FindingKind.App, app.source, "ARP/MSI: ${app.source}", Risk.Safe, Confidence.Verified)
+    }
+    let i: u64 = 0
+    while i < apps.len() {
+        let app = apps[i]
+        let surf = surfaces[i]
+        let label = app.name.trim().clone()
+        let loc = surf.loc.clone()
+        if loc.len() >= 3 && exists.contains(norm_path(loc).lower()) {
+            // Shared/suite root: another registration claims the same folder,
+            // so ownership is possible-tier, never Verified.
+            let shared: bool = false
+            let j: u64 = 0
+            while j < apps.len() {
+                if j != i && surfaces[j].loc.trim().len() >= 3 &&
+                    norm_path(surfaces[j].loc).lower() == norm_path(loc).lower() { shared = true }
+                j = j + 1
+            }
+            if shared {
+                push_finding_c(mut ctx, label, FindingKind.InstallDir, loc, "InstallLocation from ${app.source} (shared with another registration)", Risk.Moderate, Confidence.Possible)
+            } else {
+                push_finding_c(mut ctx, label, FindingKind.InstallDir, loc, "InstallLocation from ${app.source}", Risk.Moderate, Confidence.Verified)
+            }
+        }
+        for dir in surf.dirs {
+            if exists.contains(norm_path(dir).lower()) {
+                push_finding_c(mut ctx, label, FindingKind.InstallDir, dir, "Exact-name AppData/ProgramData folder for ${app.name}", Risk.Moderate, Confidence.Verified)
+            }
+        }
+        for cache in surf.caches {
+            if exists.contains(norm_path(cache).lower()) {
+                push_finding_c(mut ctx, label, FindingKind.InstallDir, cache, "Local application cache", Risk.Moderate, Confidence.Verified)
+            }
+        }
+        for p in surf.rules {
+            if exists.contains(norm_path(p).lower()) {
+                push_finding_c(mut ctx, label, FindingKind.File, p, "Ownership-verified cache rule path", Risk.Safe, Confidence.Verified)
+            }
+        }
+        i = i + 1
+    }
+    cap_findings(dedup_findings(ctx.findings), W32_MAX_FINDINGS)
+}
+
+priv fn universal_path_findings(
+    apps: Vec<AppEntry>,
+    rules: Vec<Rule>,
+    present: Vec<str>,
+) -> Vec<Finding> needs { std.sys.Env, WinNativeSys, WinRegSys } {
+    let env = scan_env()
+    let surfaces: Vec<AppSurfaces> = []
+    for app in apps { surfaces.push(app_surfaces(app, rules, env)) }
+    universal_path_findings_for(apps, surfaces, present)
+}
+
+/// Mode-free universal scan: the complete ownership-verified surface for every application.
+/// Covers ARP + MSI, InstallLocation, shortcuts, App Paths, HKLM/HKCU SOFTWARE roots,
+/// Uninstall/Run/RunOnce, Services, Scheduled Tasks, AppData/ProgramData exact-name folders
+/// and cache paths, each labelled with risk and confidence.
+pub fn universal_scan(rules: Vec<Rule>) -> ScanReport needs { WinNativeSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, std.tasks.Tasks } {
+    let started = std.sys.Clock.now()
+    let apps = scan_arp_parallel()
+    let ctx = ScanCtx.new()
+    let errors: Vec<str> = []
+    let surfaces: u64 = 5
+    let prepared = prepared_rules(rules)
+
+    let present: Vec<str> = []
+    let senv = scan_env()
+    let app_surfaces_all: Vec<AppSurfaces> = []
+    for app in apps {
+        let surf = app_surfaces(app, prepared, senv)
+        if surf.loc.len() >= 3 && path_exists_raw(surf.loc.clone()) { present.push(surf.loc.clone()) }
+        let di: u64 = 0
+        while di < surf.dirs.len() {
+            let dir = surf.dirs[di].clone()
+            if path_attrs_raw(dir.clone()) is .Some(attr) && (attr & 1040u32) == FILE_ATTRIBUTE_DIRECTORY {
+                present.push(dir)
+            }
+            di = di + 1
+        }
+        let ci: u64 = 0
+        while ci < surf.caches.len() {
+            let cache = surf.caches[ci].clone()
+            if path_attrs_raw(cache.clone()) is .Some(attr) && (attr & 1040u32) == FILE_ATTRIBUTE_DIRECTORY {
+                present.push(cache)
+            }
+            ci = ci + 1
+        }
+        let ri: u64 = 0
+        while ri < surf.rules.len() {
+            let p = surf.rules[ri].clone()
+            if path_exists_raw(p.clone()) { present.push(p) }
+            ri = ri + 1
+        }
+        app_surfaces_all.push(surf)
+    }
+    for r in prepared {
+        for raw in r.paths {
+            let expanded = norm_path(win_expand_env(raw))
+            if !is_protected_with(expanded.clone(), senv.protected) && path_exists_raw(expanded.clone()) { present.push(expanded) }
+        }
+    }
+    for f in universal_path_findings_for(apps, app_surfaces_all, present) {
+        ctx.surfaces = ctx.surfaces + 1
+        let key = finding_key(f.kind, f.path)
+        if !ctx.seen.contains(key) {
+            ctx.seen.insert(key)
+            ctx.findings.push(f.clone())
+        }
+    }
+
+    let token_apps: Vec<(AppEntry, Vec<str>)> = []
+    for app in apps {
+        token_apps.push((app.clone(), lower_vec(app_tokens(app))))
+    }
+    for dir in shortcut_dirs() {
+        let _ = scan_shortcut_dir(dir, token_apps, mut ctx)
+    }
+    let _ = scan_app_paths(mut ctx, token_apps)
+    let toks_all = lower_vec(all_tokens(apps, prepared))
+    let _ = scan_software_roots(mut ctx, toks_all)
+    let _ = scan_run_keys(mut ctx, apps)
+    let _ = scan_services_and_tasks(mut ctx, toks_all)
+    let _ = scan_mui_cache(mut ctx, apps)
+    let _ = expand_rules_sites(mut ctx, prepared)
+
+    let final_findings = cap_findings(ctx.findings, W32_MAX_FINDINGS)
+    let finished = std.sys.Clock.now()
+    ScanReport {
+        mode: ScanMode.Default,
+        apps,
+        findings: final_findings,
+        elapsed_ms: elapsed_ms_from_ns(started, finished),
+        surfaces: surfaces + ctx.surfaces,
+        errors,
+    }
+}
+
+/// CLI entry point. Default and deep forward to the universal scan; ultra-fast and fast stay
+/// lightweight CLI options (ARP + InstallLocation + shortcuts + App Paths).
+pub fn run_scan(mode: ScanMode, rules: Vec<Rule>) -> ScanReport needs { WinNativeSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, std.tasks.Tasks } {
+    if tier_at_least(mode, ScanMode.Default) {
+        let report = universal_scan(rules)
+        report.mode = mode
+        return report
+    }
+    let started = std.sys.Clock.now()
+    let apps = scan_arp_parallel()
+    let ctx = ScanCtx.new()
+    let errors: Vec<str> = []
+    let surfaces: u64 = 5
+    for app in apps {
+        push_finding_c(mut ctx, app.name, FindingKind.App, app.source, "ARP/MSI: ${app.source}", Risk.Safe, Confidence.Verified)
+    }
+    if tier_at_least(mode, ScanMode.Fast) {
+        for app in apps {
+            let loc = install_location_of(app)
+            if loc.len() >= 3 && path_exists(loc.clone()) {
+                push_finding_c(mut ctx, app.name, FindingKind.InstallDir, loc, "InstallLocation from ${app.source}", Risk.Moderate, Confidence.Verified)
+            }
+        }
+        let token_apps: Vec<(AppEntry, Vec<str>)> = []
+        for app in apps {
+            token_apps.push((app.clone(), lower_vec(app_tokens(app))))
+        }
+        for dir in shortcut_dirs() {
+            let _ = scan_shortcut_dir(dir, token_apps, mut ctx)
+        }
+        let _ = scan_app_paths(mut ctx, token_apps)
+    }
+    let final_findings = cap_findings(ctx.findings, W32_MAX_FINDINGS)
+    let finished = std.sys.Clock.now()
+    ScanReport {
+        mode,
+        apps,
+        findings: final_findings,
+        elapsed_ms: elapsed_ms_from_ns(started, finished),
+        surfaces: surfaces + ctx.surfaces,
+        errors,
+    }
+}
+
+/// Mode-free per-app leftover scan for the uninstall depth window. Every candidate belongs to
+/// `app` and passes is_protected + dedup + finding caps, with risk and confidence labels.
+pub fn universal_app_scan(app: AppEntry, rules: Vec<Rule>) -> ScanReport needs { WinNativeSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys } {
+    let started = std.sys.Clock.now()
+    let ctx = ScanCtx.new()
+    let errors: Vec<str> = []
+    let toks = app_tokens(app)
+    let label = app.name.trim().clone()
+    let prepared = prepared_rules(rules)
+
+    if reg_root_of(app.source) is .Some(root) {
+        if reg_key_exists(root, after_first_sep(app.source, "\\")) {
+            push_finding_c(mut ctx, label, FindingKind.App, app.source, "Uninstall entry still present", Risk.Safe, Confidence.Verified)
+        }
+    } else if app.source.starts_with("MSI\\") {
+        let code = after_first_sep(app.source, "\\")
+        if msi_product_info(code, "ProductName") is .Some(_) {
+            push_finding_c(mut ctx, label, FindingKind.Msi, app.source, "MSI registration still present", Risk.Safe, Confidence.Verified)
+        }
+    }
+
+    let loc = norm_path(win_expand_env(normalize_icon_path(app.install_location)))
+    if loc.len() >= 3 && !is_protected(loc) && !install_leaf_generic(loc.clone()) && path_exists(loc) {
+        push_finding_c(mut ctx, label, FindingKind.InstallDir, loc, "InstallLocation for ${app.name}", Risk.Moderate, Confidence.Verified)
+    }
+    for dir in exact_name_folders(label) {
+        if path_attrs(dir) is .Some(attr) && (attr & 1040u32) == FILE_ATTRIBUTE_DIRECTORY {
+            push_finding_c(mut ctx, label, FindingKind.InstallDir, dir, "Exact-name AppData/ProgramData folder for ${app.name}", Risk.Moderate, Confidence.Verified)
+        }
+    }
+    for dir in publisher_nested_folders(label.clone(), app.publisher.clone()) {
+        if path_attrs(dir) is .Some(attr) && (attr & 1040u32) == FILE_ATTRIBUTE_DIRECTORY {
+            push_finding_c(mut ctx, label, FindingKind.InstallDir, dir, "Publisher-nested or Programs folder for ${app.name}", Risk.Moderate, Confidence.Verified)
+        }
+    }
+    // MSI per-user product records left behind after deregistration.
+    let msi_code = msi_guid_of(app.clone())
+    if msi_code.len() > 0u64 {
+        let packed = packed_guid_hex(msi_code.clone())
+        if packed.len() == 32u64 {
+            let ud_sub = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData"
+            for sid in list_reg_keys(HKEY_LOCAL_MACHINE, ud_sub) {
+                let prod = "$ud_sub\\$sid\\Products\\$packed"
+                if reg_key_exists(HKEY_LOCAL_MACHINE, prod) {
+                    push_finding_c(mut ctx, label, FindingKind.Msi, "HKLM\\$prod", "MSI product record still present for ${app.name}", Risk.Moderate, Confidence.Verified)
+                }
+            }
+        }
+    }
+    for cache in app_cache_paths(label) {
+        if path_attrs(cache) is .Some(attr) && (attr & 1040u32) == FILE_ATTRIBUTE_DIRECTORY {
+            push_finding_c(mut ctx, label, FindingKind.InstallDir, cache, "Local application cache", Risk.Moderate, Confidence.Verified)
+        }
+    }
+    let uninst = uninstall_exe_path(app.uninstall_string.clone())
+    let upath = if uninst.len() == 0 { uninstall_exe_path(app.quiet_uninstall.clone()) } else { uninst }
+    if upath.len() >= 3 {
+        let base = upath
+        let slash = base.find_from("\\", 0) ?? 0u64
+        let alt = base.find_from("/", 0) ?? 0u64
+        let cut = if slash > alt { slash } else { alt }
+        let exe = if cut > 0 { base[cut + 1..].lower() } else { base.lower() }
+        let shared = exe == "steam.exe" || exe == "msiexec.exe" || exe == "rundll32.exe" || exe == "setup.exe" || exe == "uninstall.exe"
+        let expanded = norm_path(win_expand_env(upath))
+        if !shared && !is_protected(expanded) && path_exists(expanded) {
+            push_finding_c(mut ctx, label, FindingKind.File, expanded, "Uninstaller for ${app.name}", Risk.Moderate, Confidence.Verified)
+        }
+    }
+
+    // User files in Desktop/Downloads/Documents are never bleed claims:
+    // loose installers there belong to the user, not to this app's
+    // leftover footprint. No filename-token claims on user dirs.
+
+    let token_apps: Vec<(AppEntry, Vec<str>)> = [(app.clone(), lower_vec(toks.clone()))]
+    for dir in shortcut_dirs() {
+        let _ = scan_shortcut_dir(dir, token_apps, mut ctx)
+    }
+    let _ = scan_app_paths(mut ctx, token_apps)
+    let _ = scan_software_roots(mut ctx, toks.clone())
+    let _ = scan_run_keys(mut ctx, [app.clone()])
+    let _ = scan_services_and_tasks(mut ctx, toks.clone())
+    let _ = scan_mui_cache(mut ctx, [app.clone()])
+    let _ = expand_rules_sites(mut ctx, matching_rules(app, prepared))
+
+    let final_findings = cap_findings(ctx.findings, W32_APP_MAX_FINDINGS)
+    let finished = std.sys.Clock.now()
+    ScanReport {
+        mode: ScanMode.Default,
+        apps: [app.clone()],
+        findings: final_findings,
+        elapsed_ms: elapsed_ms_from_ns(started, finished),
+        surfaces: ctx.surfaces,
+        errors,
+    }
+}
+
+/// Compatibility wrapper for the existing depth window; forwards to the universal per-app scan.
+pub fn scan_app_leftovers(app: AppEntry, mode: ScanMode, rules: Vec<Rule>) -> ScanReport needs { WinNativeSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys } {
+    let report = universal_app_scan(app, rules)
+    report.mode = mode
+    report
+}
+
+/// Deregistered-but-remaining evidence for previously removed apps: exact InstallLocation folders
+/// and exact-name LocalAppData/ProgramData folders (plus matching conservative rule paths).
+/// Every finding is labelled "Unfinished uninstall" with risk and confidence.
+pub fn scan_unfinished(apps: Vec<AppEntry>, rules: Vec<Rule>) -> Vec<Finding> needs { WinNativeSys, std.sys.Fs, std.sys.Env, WinRegSys } {
+    let ctx = ScanCtx.new()
+    for app in apps {
+        let label = app.name.trim().clone()
+        if exact_name_leaf(label).len() < 3 { continue }
+        let candidates: Vec<str> = []
+        let loc = install_location_of(app)
+        if loc.len() >= 3 && !candidates.contains(loc) { candidates.push(loc) }
+        for dir in exact_name_folders(label.clone()) {
+            if !candidates.contains(dir.clone()) { candidates.push(dir.clone()) }
+        }
+        for dir in publisher_nested_folders(label.clone(), app.publisher.clone()) {
+            if !candidates.contains(dir.clone()) { candidates.push(dir.clone()) }
+        }
+        for p in rule_paths_for(app, rules) {
+            if !candidates.contains(p.clone()) { candidates.push(p.clone()) }
+        }
+        for p in candidates {
+            if ctx.findings.len() >= W32_MAX_FINDINGS { break }
+            let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+            if exists {
+                push_finding_c(mut ctx, label, FindingKind.InstallDir, p, UNFINISHED_UNINSTALL, Risk.Moderate, Confidence.Verified)
+            }
+        }
+    }
+    cap_findings(dedup_findings(ctx.findings), W32_MAX_FINDINGS)
+}
+
+/// Convenience entry point for a supplied list of previously removed app names.
+pub fn scan_unfinished_names(names: Vec<str>, rules: Vec<Rule>) -> Vec<Finding> needs { WinNativeSys, std.sys.Fs, std.sys.Env, WinRegSys } {
+    let apps: Vec<AppEntry> = []
+    for name in names {
+        apps.push(app_from_removed_hint(RemovedAppHint { name: name.clone() }))
+    }
+    scan_unfinished(apps, rules)
+}
+priv fn universal_sample_app(n: str, p: str) -> AppEntry {
+    AppEntry {
+        name: n.clone(), publisher: p.clone(), version: "1.0",
+        install_location: "", display_icon: "", uninstall_string: "", quiet_uninstall: "",
+        msi: false, source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\test",
+        size_bytes: 0, install_date: "",
+    }
+}
+
+priv fn universal_sample_rule(id: str, match_name: str, p: str) -> Rule {
+    Rule { id: id.clone(), display: id.clone(), match_name: match_name.clone(), risk: Risk.Safe, paths: [p.clone()], registry_keys: [] }
+}
+
+priv fn universal_sample_finding(name: str, kind: FindingKind, path: str) -> Finding {
+    Finding { name: name.clone(), kind, path: path.clone(), evidence: "test", risk: Risk.Moderate }
+}
+
+test "universal path findings label every ownership-verified surface" {
+    provide { std.sys.Env.Test, WinNativeSys, WinRegSys } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\sample\\AppData\\Local")
+        std.sys.Env.Test.set("APPDATA", "C:\\Users\\sample\\AppData\\Roaming")
+        std.sys.Env.Test.set("PROGRAMDATA", "C:\\ProgramData")
+        let app = universal_sample_app("Foo Widget", "Acme")
+        app.install_location = "C:\\Program Files\\Foo Widget"
+        let rules: Vec<Rule> = [universal_sample_rule("foo-cache", "Foo Widget", "%LOCALAPPDATA%\\Foo Widget\\Cache")]
+        let present: Vec<str> = [
+            "C:\\Program Files\\Foo Widget",
+            "C:\\Users\\sample\\AppData\\Local\\Foo Widget",
+            "C:\\Users\\sample\\AppData\\Local\\Foo Widget\\Cache",
+            "C:\\ProgramData\\Foo Widget",
+            "C:\\Windows\\System32\\evil.exe",
+            "C:\\Users\\sample\\AppData\\Local\\Foo Widget\\Cache",
+        ]
+        let items = universal_path_findings([app], rules, present)
+        assert items.len() == 6
+        assert items[0].kind is FindingKind.App
+        assert items[0].risk is Risk.Safe
+        let apps: u64 = 0
+        let dirs: u64 = 0
+        let files: u64 = 0
+        for f in items {
+            assert f.risk is Risk.Safe || f.risk is Risk.Moderate
+            assert f.confidence is Confidence.Verified
+            assert !is_protected(f.path)
+            if f.kind is FindingKind.App { apps = apps + 1 }
+            else if f.kind is FindingKind.InstallDir { dirs = dirs + 1 }
+            else { files = files + 1 }
+        }
+        assert apps == 1
+        assert dirs == 4
+        assert files == 1
+    }
+}
+
+test "push_finding_c attaches confidence and still enforces protection" {
+    provide { std.sys.SystemEnv, WinNativeSys, WinRegSys } {
+    let ctx = ScanCtx.new()
+    assert !push_finding_c(mut ctx, "bad", FindingKind.File, "C:\\Windows\\evil.exe", "ev", Risk.Safe, Confidence.Verified)
+    assert push_finding_c(mut ctx, "ok", FindingKind.File, "C:\\Users\\sample\\AppData\\Local\\Foo\\a.tmp", "ev", Risk.Moderate, Confidence.Likely)
+    assert ctx.findings.len() == 1
+    assert ctx.findings[0].confidence is Confidence.Likely
+    assert ctx.findings[0].risk is Risk.Moderate
+    assert !push_finding_c(mut ctx, "dup", FindingKind.File, "c:/users/sample/appdata/local/foo/a.tmp", "ev", Risk.Safe, Confidence.Verified)
+    assert ctx.findings.len() == 1
+    }
+}
+
+test "push_finding_c allows rooted shortcuts under protected Start Menu" {
+    provide { std.sys.SystemEnv, WinNativeSys, WinRegSys } {
+    let appdata = env_var("APPDATA").unwrap_or("")
+    assert appdata.len() > 0u64
+    let rooted = "$appdata\\Microsoft\\Windows\\Start Menu\\Programs\\a\\b\\c\\Foo.lnk"
+    let ctx = ScanCtx.new()
+    assert push_finding_c(mut ctx, "Foo", FindingKind.Shortcut, rooted.clone(), "ev", Risk.Moderate, Confidence.Likely)
+    assert !push_finding_c(mut ctx, "Foo", FindingKind.File, rooted, "ev", Risk.Moderate, Confidence.Likely)
+    assert !push_finding_c(mut ctx, "Foo", FindingKind.Shortcut, "C:\\Users\\sample\\AppData\\Roaming\\Microsoft\\Foo.lnk", "ev", Risk.Moderate, Confidence.Likely)
+    assert ctx.findings.len() == 1
+    }
+}
+
+test "scan_unfinished detects exact remaining install and app data folders" {
+    provide { std.sys.MemFs, std.sys.Env.Test, WinNativeSys, WinRegSys } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "local")
+        std.sys.Env.Test.set("APPDATA", "roaming")
+        std.sys.Env.Test.set("PROGRAMDATA", "programdata")
+        std.sys.Fs.make_dir_all("apps\\Gone App")?
+        std.sys.Fs.make_dir_all("local\\Gone App")?
+        std.sys.Fs.make_dir_all("programdata\\Gone App")?
+        std.sys.Fs.make_dir_all("local\\Gone App Helper")?
+        let app = universal_sample_app("Gone App", "Vendor")
+        app.install_location = "apps\\Gone App"
+        let found = scan_unfinished([app], [])
+        assert found.len() == 3
+        for f in found {
+            assert f.evidence == UNFINISHED_UNINSTALL
+            assert f.confidence is Confidence.Verified
+            assert f.risk is Risk.Moderate
+            assert !f.path.contains("Helper")
+        }
+    }
+}
+
+test "scan_unfinished_names checks removed name list and skips protected paths" {
+    provide { std.sys.MemFs, std.sys.Env.Test, WinNativeSys, WinRegSys } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "local")
+        std.sys.Env.Test.set("APPDATA", "roaming")
+        std.sys.Env.Test.set("PROGRAMDATA", "programdata")
+        std.sys.Fs.make_dir_all("local\\Removed Tool")?
+        std.sys.Fs.make_dir_all("local\\Removed Tool Extra")?
+        std.sys.Fs.make_dir_all("C:\\Windows\\System32\\Removed Tool")?
+        let found = scan_unfinished_names(["Removed Tool", "../escape"], [])
+        assert found.len() == 1
+        assert found[0].path == "local\\Removed Tool"
+        assert found[0].evidence == UNFINISHED_UNINSTALL
+    }
+}
+
+test "self recovery and quarantine artifacts are never findings" {
+    provide { std.sys.SystemEnv, WinNativeSys, WinRegSys } {
+    assert is_self_artifact("HKLM\\SOFTWARE\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
+    assert is_self_artifact("HKCU\\Software\\Bleed")
+    assert is_self_artifact("C:\\Program Files\\TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
+    assert !is_self_artifact("HKCU\\Software\\TablePlus\\WinSparkle")
+    assert !is_self_artifact("C:\\Users\\sample\\AppData\\Local\\TablePlus\\Cache")
+    let ctx = ScanCtx.new()
+    assert !push_finding_c(mut ctx, "x", FindingKind.Registry, "HKLM\\SOFTWARE\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}", "ev", Risk.Moderate, Confidence.Likely)
+    assert !push_finding_c(mut ctx, "x", FindingKind.InstallDir, "C:\\Program Files\\TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}", "ev", Risk.Moderate, Confidence.Possible)
+    assert ctx.findings.len() == 0
+    let items: Vec<Finding> = [
+        universal_sample_finding("Bleed", FindingKind.Registry, "HKLM\\SOFTWARE\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}"),
+        universal_sample_finding("TablePlus", FindingKind.Registry, "HKCU\\Software\\TablePlus\\WinSparkle"),
+    ]
+    let out = dedup_findings(items)
+    assert out.len() == 1
+    assert out[0].path == "HKCU\\Software\\TablePlus\\WinSparkle"
+    }
+}
+
+test "desktop metadata accepts only unambiguous dates and sizes" {
+    assert desktop_date("2024-02-29") == "2024-02-29"
+    assert desktop_date(" 2024-02-29 ") == "2024-02-29"
+    assert desktop_date("2024/02/29") == "2024-02-29"
+    assert desktop_date("20240229") == "2024-02-29"
+    assert desktop_date("2025/02/29") == ""
+    assert desktop_date("02/03/2025") == ""
+    assert desktop_date("2024-02/29") == ""
+    assert desktop_date("2024-02-2x") == ""
+    assert desktop_size(" 123 ") == 125952
+    assert desktop_size("4294967295") == 4398046510080
+    assert desktop_size("4294967296") == 0
+    assert desktop_size("00000000001") == 0
+    assert desktop_size("1 MB") == 0
+    assert desktop_size("") == 0
+    assert desktop_size("-5") == 0
+}
+
+test "desktop publisher aliases require an exact match" {
+    assert desktop_publisher(" Microsoft Corp. ") == "Microsoft Corporation"
+    assert desktop_publisher("Microsoft Partner") == "Microsoft Partner"
+    assert desktop_publisher("") == ""
+    assert desktop_publisher("win.rar GmbH") == "win.rar GmbH"
+}
+
+test "filetime date converts known anchors" {
+    assert filetime_date(0u64) == ""
+    assert filetime_date(132223104000000000u64) == "2020-01-01"
+    assert filetime_date(134129088000000000u64) == "2026-01-15"
+}
+
+test "desktop fields preserve explicit values and leave unknowns blank" {
+    provide { WinRegSys } {
+        let cache: Map<str, str> = Map.new()
+        assert desktop_field_c(" 2.3 ", "", "VersionString", mut cache, autoscale_cache_bound()) == "2.3"
+        assert desktop_field_c("", "", "InstallLocation", mut cache, autoscale_cache_bound()) == ""
+        assert desktop_location(" \"C:\\Test App\" ") == "C:\\Test App"
+    }
+}
+
+test "protected snapshot matches per-call evaluation" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("WINDIR", "D:\\Windows")
+        std.sys.Env.Test.set("ProgramFiles", "E:\\Program Files")
+        std.sys.Env.Test.set("ProgramFiles(x86)", "E:\\Program Files (x86)")
+        std.sys.Env.Test.set("ProgramData", "D:\\ProgramData")
+        std.sys.Env.Test.set("LOCALAPPDATA", "E:\\Users\\bob\\AppData\\Local")
+        std.sys.Env.Test.set("APPDATA", "E:\\Users\\bob\\AppData\\Roaming")
+        std.sys.Env.Test.set("USERPROFILE", "E:\\Users\\bob")
+        std.sys.Env.Test.set("PUBLIC", "E:\\Users\\Public")
+        let roots = protected_roots()
+        let paths: Vec<str> = [
+            "D:\\Windows\\System32\\drivers\\etc\\hosts",
+            "E:\\Program Files\\Common Files\\Vendor",
+            "E:\\Program Files (x86)\\Common Files\\Vendor",
+            "D:\\ProgramData\\Microsoft\\Cache",
+            "E:\\Users\\bob\\Documents\\a.txt",
+            "E:\\Users\\alice\\Desktop\\b.txt",
+            "E:\\Users\\bob\\AppData\\Local\\Microsoft\\Edge",
+            "E:\\Users\\bob\\AppData\\Local\\Foo",
+            "\\?\\E:\\Users\\bob\\Documents\\secret.txt",
+            "E:/Users/bob/Documents/secret.txt",
+            "Q:\\Software\\TablePlus",
+            "C:\\x",
+        ]
+        for p in paths {
+            assert is_protected(p) == is_protected_with(p, roots)
+        }
+        assert is_protected_with("D:\\Windows", roots)
+        assert is_protected_with("E:\\Users\\bob\\Documents\\a.txt", roots)
+        assert is_protected_with("E:\\Users\\alice\\Desktop\\b.txt", roots)
+        assert !is_protected_with("E:\\Users\\bob\\AppData\\Local\\Foo", roots)
+        assert !is_protected_with("Q:\\Software\\TablePlus", roots)
+    }
+}
+
+test "one surface pass per app emits the same findings as universal_path_findings" {
+    provide { std.sys.Env.Test, WinNativeSys, WinRegSys } {
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\sample\\AppData\\Local")
+        std.sys.Env.Test.set("APPDATA", "C:\\Users\\sample\\AppData\\Roaming")
+        std.sys.Env.Test.set("PROGRAMDATA", "C:\\ProgramData")
+        let app = universal_sample_app("Foo Widget", "Acme")
+        app.install_location = "C:\\Program Files\\Foo Widget"
+        let rules: Vec<Rule> = [universal_sample_rule("foo-cache", "Foo Widget", "%LOCALAPPDATA%\\Foo Widget\\Cache")]
+        let present: Vec<str> = [
+            "C:\\Program Files\\Foo Widget",
+            "C:\\Users\\sample\\AppData\\Local\\Foo Widget",
+            "C:\\Users\\sample\\AppData\\Local\\Foo Widget\\Cache",
+            "C:\\ProgramData\\Foo Widget",
+            "C:\\Windows\\System32\\evil.exe",
+            "C:\\Users\\sample\\AppData\\Local\\Foo Widget\\Cache",
+        ]
+        let expected = universal_path_findings([app.clone()], rules.clone(), present.clone())
+        let env = scan_env()
+        let surfaces: Vec<AppSurfaces> = [app_surfaces(app.clone(), rules, env)]
+        assert surfaces[0].loc == "C:\\Program Files\\Foo Widget"
+        // 3 exact-name dirs + Programs probing + 3 publisher-nested dirs.
+        assert surfaces[0].dirs.len() == 7
+        assert surfaces[0].dirs.contains("C:\\Users\\sample\\AppData\\Local\\Programs\\Foo Widget")
+        assert surfaces[0].dirs.contains("C:\\Users\\sample\\AppData\\Local\\Acme\\Foo Widget")
+        assert surfaces[0].dirs.contains("C:\\Users\\sample\\AppData\\Roaming\\Acme\\Foo Widget")
+        assert surfaces[0].dirs.contains("C:\\ProgramData\\Acme\\Foo Widget")
+        assert surfaces[0].caches.len() == 4
+        assert surfaces[0].rules.len() == 1
+        let got = universal_path_findings_for([app], surfaces, present)
+        assert got.len() == expected.len()
+        let i: u64 = 0
+        while i < expected.len() {
+            assert finding_key(got[i].kind, got[i].path.clone()) == finding_key(expected[i].kind, expected[i].path.clone())
+            assert got[i].kind == expected[i].kind
+            assert got[i].path == expected[i].path
+            assert got[i].evidence == expected[i].evidence
+            assert got[i].risk == expected[i].risk
+            i = i + 1
+        }
+    }
+}
+
+test "ARP GUID display names resolve without a GUID key" {
+    let products: Vec<(str, str)> = [("{f4aa4a08-1111-2222-3333-444444444444}", "{F4AA4A08-1111-2222-3333-444444444444}")]
+    assert arp_guid("Some Key", "{F4AA4A08-1111-2222-3333-444444444444}", products.view_of()) == "{F4AA4A08-1111-2222-3333-444444444444}"
+    assert arp_guid("Some Key", "{00000000-0000-0000-0000-000000000000}", products.view_of()) == "{00000000-0000-0000-0000-000000000000}"
+    assert arp_guid("Some Key", "Google Chrome", products.view_of()) == ""
+    assert arp_guid("{F4AA4A08-1111-2222-3333-444444444444}", "Google Chrome", products.view_of()) == "{F4AA4A08-1111-2222-3333-444444444444}"
+}
+
+test "push_finding enforces protection and caps findings" {
+    provide { std.sys.SystemEnv, WinNativeSys, WinRegSys } {
+    let ctx = ScanCtx.new()
+    assert !push_finding(mut ctx, "bad", FindingKind.File, "C:\\Windows\\notepad.exe", "ev", Risk.Safe)
+    assert !push_finding(mut ctx, "bad2", FindingKind.File, "C:\\Program Files\\Common Files\\secret", "ev", Risk.Safe)
+    assert ctx.findings.len() == 0
+    assert push_finding(mut ctx, "good", FindingKind.File, "C:\\Users\\sample\\AppData\\Local\\Foo\\f.tmp", "ev", Risk.Safe)
+    assert !push_finding(mut ctx, "dup", FindingKind.File, "C:\\Users\\sample\\AppData\\Local\\Foo\\f.tmp", "ev", Risk.Safe)
+    assert ctx.findings.len() == 1
+    assert ctx.surfaces == 4
+    let i: u64 = 0
+    while i < W32_MAX_FINDINGS + 20u64 {
+        let _ = push_finding(mut ctx, "f$i", FindingKind.Registry, "HKCU\\Software\\Vendor\\i$i", "ev", Risk.Moderate)
+        i = i + 1
+    }
+    assert ctx.findings.len() == W32_MAX_FINDINGS
+    }
+}
+
+test "msi guid detection and dedup" {
+    let guid = "{F4AA4A08-1111-2222-3333-444444444444}"
+    assert is_guid_like(guid)
+    assert is_guid_like("F4AA4A08-1111-2222-3333-444444444444")
+    assert !is_guid_like("Google Chrome")
+    assert guid_in_source("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$guid", guid)
+    assert guid_in_source("MSI\\$guid", guid)
+    assert !guid_in_source("HKLM\\SOFTWARE\\Uninstall\\Notepad++", guid)
+}
+
+test "public desktop dir uses PUBLIC env" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PUBLIC", "E:\\Users\\Public")
+        assert public_desktop_dir() == "E:\\Users\\Public\\Desktop"
+        std.sys.Env.Test.set("PUBLIC", "")
+        assert public_desktop_dir() == ""
+    }
+}
