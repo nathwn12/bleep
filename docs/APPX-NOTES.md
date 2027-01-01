@@ -1,4 +1,4 @@
-# Store packages in Bleek 1.0.0
+# Store packages in Bleek 0.1.0
 
 The Store view (**View → Microsoft Store apps**) uses Windows Runtime directly. [store.c](../store.c) owns the C interface declarations, package discovery and removal. [ui.blood](../ui.blood) starts the worker and checks registration after removal.
 

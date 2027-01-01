@@ -3,7 +3,7 @@ namespace bleek
 
 pub const NAME: str = "bleek"
 pub const DISPLAY: str = "Bleek"
-pub const VERSION: str = "1.0.0"
+pub const VERSION: str = "0.1.0"
 pub const PUBLISHER: str = "nathwn12"
 pub const DESCRIPTION: str = "Bleek uninstaller"
 pub const APP_ID: str = "23D82AF3-F962-431C-9266-22AC35F17256"

@@ -1,6 +1,6 @@
-# Bleek 1.0.0 artifact audit
+# Bleek 0.1.0 artifact audit
 
-Final measured audit for the Bleek 1.0.0 candidate built with `build.ps1` and compiled with Inno Setup 6.7.4 (`ISCC`, 0 warnings). All three artifacts are `NotSigned`; SmartScreen may warn.
+Final measured audit for the Bleek 0.1.0 candidate built with `build.ps1` and compiled with Inno Setup 6.7.4 (`ISCC`, 0 warnings). All three artifacts are `NotSigned`; SmartScreen may warn.
 
 **Platform:** Windows 10 1607 (build 14393)+ or Windows 11 x64 (AMD64 runtime). `bleek.conf` sets `min_os = "10.0.14393"`; the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable build's native `osguard.c` guard requires an AMD64 process on build >= 14393 (refusing non-AMD64 with a clear message). `ArchitecturesAllowed=x64compatible` permits ARM64-with-x64-emulation installs, but the supported runtime is x64 only. Static inspection does not establish compatibility on every supported Windows configuration.
 
@@ -8,20 +8,20 @@ Final measured audit for the Bleek 1.0.0 candidate built with `build.ps1` and co
 
 | File | Bytes | SHA-256 | PE arch / subsystem | VersionInfo | Authenticode |
 | --- | ---: | --- | --- | --- | --- |
-| `Desktop\bleek\bleek.exe` (portable GUI) | 3,512,832 | `38EF5177EA99659292C8811BD739399F71FA5182FF85B1D90AB086BA9B25F62A` | AMD64 / Windows GUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=1.0.0.0, ProductVersion=1.0.0.0, InternalName=bleek, OriginalFilename=bleek.exe | `NotSigned` |
-| `Desktop\bleek\bleek-cli.exe` (console) | 3,512,832 | `5920EBB1F686D789874794A82E64D775A085B43C0F66FC16B4AE54B482EC2634` | AMD64 / Windows CUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=1.0.0.0, ProductVersion=1.0.0.0, InternalName=bleek, OriginalFilename=bleek-cli.exe | `NotSigned` |
-| `Desktop\bleek\bleek-setup-1.0.0.exe` (installer) | 3,476,676 | `2A33A924208A751C04913447A029FF1E3057CC96CBC00E66A2BD92F7B087A2EE` | i386 GUI stub / x64 payload | ProductName=Bleek, FileDescription=Bleek Setup, FileVersion=1.0.0.0, ProductVersion=1.0.0, CompanyName=nathwn12 | `NotSigned` |
+| `Desktop\bleek\bleek.exe` (portable GUI) | 3,512,832 | `4F51B11C87E84C0B3CCF1793EEE8A3A7C222C2C8D1745D8595742E955347228E` | AMD64 / Windows GUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=0.1.0.0, ProductVersion=0.1.0.0, InternalName=bleek, OriginalFilename=bleek.exe | `NotSigned` |
+| `Desktop\bleek\bleek-cli.exe` (console) | 3,512,832 | `9EE5DBA832F4071AF606C08C467E69951B2D4C96CA721B1D51223B36AB62A04A` | AMD64 / Windows CUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=0.1.0.0, ProductVersion=0.1.0.0, InternalName=bleek, OriginalFilename=bleek-cli.exe | `NotSigned` |
+| `Desktop\bleek\bleek-setup-0.1.0.exe` (installer) | 3,476,728 | `DEFF8B43B40033D59D647B0282136A162A31B56EB8ABC406CA632C414EAF2C94` | i386 GUI stub / x64 payload | ProductName=Bleek, FileDescription=Bleek Setup, FileVersion=0.1.0.0, ProductVersion=0.1.0, CompanyName=nathwn12 | `NotSigned` |
 
-The GUI and CLI PE resources now carry their own distinct `OriginalFilename` (`bleek.exe` vs `bleek-cli.exe`), while sharing ProductName, FileDescription, FileVersion, ProductVersion and InternalName. The x64 payloads embedded by ISCC in `bleek-setup-1.0.0.exe` match the corresponding repo-root and `Desktop\bleek\` hashes of `bleek.exe` and `bleek-cli.exe` above.
+The GUI and CLI PE resources now carry their own distinct `OriginalFilename` (`bleek.exe` vs `bleek-cli.exe`), while sharing ProductName, FileDescription, FileVersion, ProductVersion and InternalName. The x64 payloads embedded by ISCC in `bleek-setup-0.1.0.exe` match the corresponding repo-root and `Desktop\bleek\` hashes of `bleek.exe` and `bleek-cli.exe` above.
 
-**Documentation capture fixture (`docs/screenshot.png`):** 113,539 B, SHA-256 `34CE85D507DB9BBC1874CA8A45513EF3D7526CE1821C18A80A8A971EB1327EC5`. The `--screenshot-dir <dir>` fixture uses 18 real public brand-style 48×48 ICOs embedded in `fixture_icons.c` (`#embed` from `assets/fixture-icons/`); the native helper materializes them **only** inside the explicit capture directory's `<dir>\fixture-icons\` subfolder and deletes its 18 named files and the empty subfolder immediately after capture. The fixture inventory contains no owner data or host paths, skips ARP/Store enumeration and all removal/scan/trace flows, and renders in a hidden window. `docs/about.png` remains 13,442 B, SHA-256 `526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`. No host files outside the explicit capture dir are created or mutated.
+**Documentation capture fixture (`docs/screenshot.png`):** 113,539 B, SHA-256 `34CE85D507DB9BBC1874CA8A45513EF3D7526CE1821C18A80A8A971EB1327EC5`. The `--screenshot-dir <dir>` fixture uses 18 real public brand-style 48×48 ICOs embedded in `fixture_icons.c` (`#embed` from `assets/fixture-icons/`); the native helper materializes them **only** inside the explicit capture directory's `<dir>\fixture-icons\` subfolder and deletes its 18 named files and the empty subfolder immediately after capture. The fixture inventory contains no owner data or host paths, skips ARP/Store enumeration and all removal/scan/trace flows, and renders in a hidden window. No host files outside the explicit capture dir are created or mutated.
 
 Local test builds deliver all three artifacts together in `Desktop\bleek\` (the config's `name` folder): `build.ps1` copies both executables there with forced overwrite, and `ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleek" installer\bleek.iss` writes the setup edition into the same folder. The setup edition is built from `installer/bleek.iss`, which includes `generated/installer.inc.iss`.
 
 Reproduce with:
 
 ```powershell
-$assets = @("$env:USERPROFILE\Desktop\bleek\bleek.exe", "$env:USERPROFILE\Desktop\bleek\bleek-cli.exe", "$env:USERPROFILE\Desktop\bleek\bleek-setup-1.0.0.exe")
+$assets = @("$env:USERPROFILE\Desktop\bleek\bleek.exe", "$env:USERPROFILE\Desktop\bleek\bleek-cli.exe", "$env:USERPROFILE\Desktop\bleek\bleek-setup-0.1.0.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status
@@ -32,7 +32,7 @@ llvm-readobj --file-headers --coff-imports --coff-resources "$env:USERPROFILE\De
 
 All product identity — name, display name, version, publisher, description, AppId, registry key, mutex, GUI/CLI executable names, icon and OS/architecture support — comes solely from `bleek.conf` via `sync-config.ps1`, which generates `generated/identity.blood`, `generated/identity.h`, a root `identity.h` copy and `generated/installer.inc.iss`, and syncs `package.blood`. `build.ps1` calls `sync-config.ps1` first. Verified identity values:
 
-- `name=bleek`, `display=Bleek`, `version=1.0.0`, `publisher=nathwn12`, `description=Bleek uninstaller`
+- `name=bleek`, `display=Bleek`, `version=0.1.0`, `publisher=nathwn12`, `description=Bleek uninstaller`
 - `app_id=23D82AF3-F962-431C-9266-22AC35F17256`, `registry_key=Software\Bleek`, `mutex=BleekSingleInstance`
 - `gui_exe=bleek.exe`, `cli_exe=bleek-cli.exe`, `support=Windows 10/11 x64` (display label), `min_os=10.0.14393`, `arch=x64compatible` — enforced floor: Windows 10 1607 (build 14393)+ or Windows 11 x64 on AMD64
 

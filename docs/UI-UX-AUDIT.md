@@ -1,6 +1,6 @@
 # bleek UI/UX Audit — modern desktop practices
 
-> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [1.0.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
 Date: 2026-12-27. Scope: `ui_main.blood`, `ui.blood`, `caption.c`. No GUI or window was launched; all layout measurements came from hidden `ui.Scene` harnesses (`ui.Scene.open` + `step_outline_with` + `FakeShell` + `OutlineText`).
 

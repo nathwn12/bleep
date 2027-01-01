@@ -1,6 +1,6 @@
 # bleek UI/UX Gap Ledger
 
-> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [1.0.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
 The earlier prototype had workflow, timing, resizing and formatting issues. **P0** = ship blocker, **P1** = core UX/data missing, **P2** = polish. The brief called for a custom font, resize survival, native Win32 chrome, formatted displays, and depth scanning in a separate per-app uninstall window (Revo/Geek model).
 

@@ -1,6 +1,6 @@
 Package {
     name: "bleek"
-    version: "1.0.0"
+    version: "0.1.0"
     entry: "bleek.main"
     windows: Windows { icon: "assets/bleek.ico", product: "Bleek", description: "Bleek uninstaller" }
     deps: [

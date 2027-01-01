@@ -1,6 +1,6 @@
 # Product thesis: fast inventory, deliberate removal
 
-Bleek 1.0.0 opens on desktop applications. Keep startup work small and reserve detailed inspection for the application the user chooses.
+Bleek 0.1.0 opens on desktop applications. Keep startup work small and reserve detailed inspection for the application the user chooses.
 
 ## Workflow
 

@@ -1,6 +1,6 @@
 # Geek Uninstaller Force Removal — leanrea Reverse-Engineering Report
 
-> **Historical research (superseded for Bleek 1.0.0).** The sampled checksum, size and addresses below concern third-party binaries, not Bleek 1.0.0. Observations and recommendations concern the sampled binary. See the [1.0.0 roadmap](ROADMAP.md) for Bleek’s implementation.
+> **Historical research (superseded for Bleek 0.1.0).** The sampled checksum, size and addresses below concern third-party binaries, not Bleek 0.1.0. Observations and recommendations concern the sampled binary. See the [0.1.0 roadmap](ROADMAP.md) for Bleek’s implementation.
 
 **Target:** `geek.exe` (Geek Uninstaller 1.6.1.x)
 **Binary:** PE32 x86, 11,966,888 bytes, SHA-256 `0072B563000D8A0C58F3ED21911FECD1244F357A04C3BD7FF4A83115F98AE807`, image base `0x400000`, MSVC 14.44.35207, build time `2026-12-10 23:29:58`.

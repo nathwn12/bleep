@@ -2,7 +2,7 @@
   <img src="assets/bleek-banner.png" alt="Bleek - clean-room Windows uninstaller" width="960">
   <h1>Bleek</h1>
   <p><strong>Uninstall desktop and Store apps, then review every leftover before anything is deleted.</strong></p>
-  <p><img src="https://img.shields.io/badge/version-v1.0.0-F9726E" alt="Version"> <img src="https://img.shields.io/badge/Windows-10%201607%20(14393)%2B%20%2F%2011%20x64-170F12" alt="Platform"> <img src="https://img.shields.io/badge/license-MIT-FFF0EA" alt="License"> <img src="https://img.shields.io/badge/signature-unsigned-F9726E" alt="Signature"></p>
+![Version](https://img.shields.io/badge/version-v0.1.0-DA2F52) ![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
   <p>
     <a href="#quick-start">Quick Start</a> •
     <a href="#use-it">Use it</a> •
@@ -26,7 +26,7 @@ Pick your path:
 | **Automate it** | Scan, batch, force-remove or undo from the console | [Automate it](#automate-it) |
 | **Build it** | Compile from source and check the artifacts | [Build it](#build-it) |
 
-Local test builds put all three 1.0.0 artifacts together in `Desktop\bleek\`:
+Local test builds put all three 0.1.0 artifacts together in `Desktop\bleek\`:
 
 ```powershell
 & "$env:USERPROFILE\Desktop\bleek\bleek.exe"
@@ -40,7 +40,7 @@ Local test builds put all three 1.0.0 artifacts together in `Desktop\bleek\`:
 | Edition | Files in `Desktop\bleek\` | How to run | Notes |
 | --- | --- | --- | --- |
 | **Portable** | `bleek.exe` (GUI), `bleek-cli.exe` (console) | Run directly | No installation, scheduled task or startup entry. |
-| **Installer** | `bleek-setup-1.0.0.exe` | Run setup (admin) | Installs both executables, offers an optional desktop shortcut; its uninstaller has its own leftover scan. |
+| **Installer** | `bleek-setup-0.1.0.exe` | Run setup (admin) | Installs both executables, offers an optional desktop shortcut; its uninstaller has its own leftover scan. |
 
 **Remove an app:**
 
@@ -122,7 +122,7 @@ A name match alone cannot prove ownership. Protected roots are never touched; po
 > [!IMPORTANT]
 > **Honest limits:** binaries are unsigned (`NotSigned`) and SmartScreen may warn. The interactive GUI review/delete pass (menus, panels, DPI scaling, deselect and confirmation) and the interactive installer/uninstall pass on a disposable VM remain **untested**. Static inspection does not establish compatibility on every Windows configuration. Windows 11 Snap Layouts are deferred.
 >
-> **No backwards compatibility:** 1.0.0 is a clean re-release. There is no upgrade path, no support or migration for prior `bleed` 0.1.x, and old `Software\Bleed\Recovery` records are never read or migrated; past commits remain in git history only. **No GitHub release, tag or publish has happened yet** — awaiting owner approval.
+> **No backwards compatibility:** 0.1.0 is a clean re-release. There is no upgrade path, no support or migration for prior `bleed` 0.1.x, and old `Software\Bleed\Recovery` records are never read or migrated; past commits remain in git history only. **No GitHub release, tag or publish has happened yet** — awaiting owner approval.
 
 ## Build it
 
@@ -162,7 +162,7 @@ ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleek" installer\bleek.iss
 
 | Area | Index |
 | --- | --- |
-| **Release** | [RELEASE.md](RELEASE.md) · [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md) · [Artifact audit](docs/ARTIFACT-AUDIT.md) · [Release checklist](docs/RELEASE-CHECKLIST.md) |
+| **Release** | [RELEASE.md](RELEASE.md) · [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md) · [Artifact audit](docs/ARTIFACT-AUDIT.md) · [Release checklist](docs/RELEASE-CHECKLIST.md) |
 | **Design** | [Design law](docs/DESIGN-LAW.md) · [Capabilities](docs/CAPABILITIES.md) · [Uninstallers](docs/UNINSTALLERS.md) · [Store apps](docs/APPX-NOTES.md) |
 | **Development** | [Contributing](CONTRIBUTING.md) · [Rule schema](docs/RULE-SCHEMA.md) · [Performance](docs/PERFORMANCE.md) · [Roadmap](docs/ROADMAP.md) |
 

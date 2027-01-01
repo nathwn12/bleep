@@ -1,6 +1,6 @@
-# Bleek 1.0.0 capabilities
+# Bleek 0.1.0 capabilities
 
-Use [Windows uninstall workflows](UNINSTALLERS.md) to choose a removal method. This table describes the implementation. [Historical timings](PERFORMANCE.md) cover earlier builds and are superseded for 1.0.0. Product identity, version, AppId and registry paths come only from `bleek.conf` via `sync-config.ps1` (generated `identity.blood`, `identity.h`, root `identity.h`, `installer.inc.iss` and `package.blood`), not from hardcoded literals. **Windows 10 1607 (build 14393)+ or Windows 11 x64 (AMD64 runtime):** `bleek.conf` sets `min_os = "10.0.14393"`, the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable edition's native `osguard.c` guard requires build >= 14393 on AMD64 (refusing non-AMD64 with a clear message). `x64compatible` permits ARM64-with-x64-emulation installs, but the supported runtime is x64 only.
+Use [Windows uninstall workflows](UNINSTALLERS.md) to choose a removal method. This table describes the implementation. [Historical timings](PERFORMANCE.md) cover earlier builds and are superseded for 0.1.0. Product identity, version, AppId and registry paths come only from `bleek.conf` via `sync-config.ps1` (generated `identity.blood`, `identity.h`, root `identity.h`, `installer.inc.iss` and `package.blood`), not from hardcoded literals. **Windows 10 1607 (build 14393)+ or Windows 11 x64 (AMD64 runtime):** `bleek.conf` sets `min_os = "10.0.14393"`, the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable edition's native `osguard.c` guard requires build >= 14393 on AMD64 (refusing non-AMD64 with a clear message). `x64compatible` permits ARM64-with-x64-emulation installs, but the supported runtime is x64 only.
 
 | Surface | Behavior | Limit |
 | --- | --- | --- |
@@ -17,12 +17,10 @@ Use [Windows uninstall workflows](UNINSTALLERS.md) to choose a removal method. T
 
 ## Documentation capture mode
 
-`--screenshot-dir <dir>` renders deterministic documentation screenshots
-into `<dir>` (`screenshot.png` from the hidden GPU window and `about.png`
-from the native About panel; in this repo `docs/screenshot.png`,
-113,539 B, SHA-256 `34CE85D507DB9BBC1874CA8A45513EF3D7526CE1821C18A80A8A971EB1327EC5`,
-and `docs/about.png`, 13,442 B, SHA-256
-`526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`).
+`--screenshot-dir <dir>` renders a deterministic documentation screenshot
+into `<dir>` (`screenshot.png` from the hidden GPU window; in this repo
+`docs/screenshot.png`, 113,539 B, SHA-256
+`34CE85D507DB9BBC1874CA8A45513EF3D7526CE1821C18A80A8A971EB1327EC5`).
 It uses an 18-entry fixed generic `Vec<AppEntry>` fixture of everyday public
 app names (Discord, Spotify, Steam, Brave, Visual Studio Code, etc.) with
 fixed neutral versions, sizes and dates — no real ARP/Store enumeration, no

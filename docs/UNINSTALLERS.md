@@ -15,7 +15,7 @@ Use force removal for a broken desktop uninstaller only after checking the selec
 3. **Review the footprint.** With the restore-point preference on, Bleek takes a Windows restore point (and stops if that fails). It then sends the folder to the Recycle Bin and deletes the registration. Review checked paths carefully; **checked leftovers are never deleted automatically** — the user confirms via **Delete selected (N)** after reviewing.
 4. **Check the result.** The folder is in the Recycle Bin (restore it there to recover the files; a restore point does not restore user data). If recycling is blocked, the force review may offer deletion at restart. Scheduling alone does not establish removal.
 
-For a folder quarantined by this 1.0.0 build with a `Software\Bleek\Recovery` record, use `bleek-cli.exe --purge-tag "{GUID}" --dry-run` with the actual recovery tag. Execution requires `--yes` and normally recycles the folder. Adding `--permanent` bypasses the Recycle Bin. This differs from `--purge NAME`, which opens force review. Older `bleed` 0.1.x quarantines and `Software\Bleed\Recovery` records are historical-only: 1.0.0 does not read or migrate them and offers no compatibility guarantee.
+For a folder quarantined by this 0.1.0 build with a `Software\Bleek\Recovery` record, use `bleek-cli.exe --purge-tag "{GUID}" --dry-run` with the actual recovery tag. Execution requires `--yes` and normally recycles the folder. Adding `--permanent` bypasses the Recycle Bin. This differs from `--purge NAME`, which opens force review. Older `bleed` 0.1.x quarantines and `Software\Bleed\Recovery` records are historical-only: 0.1.0 does not read or migrate them and offers no compatibility guarantee.
 
 ## Batch review
 

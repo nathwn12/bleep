@@ -2,7 +2,7 @@
 
 **Measured:** 2026-12-27 on Windows 10 1607 (build 14393) or Windows 11 x64, AMD Ryzen 7 5800X (8C/16T), sequential runs, warm OS registry/icon cache, no GUI launched, no uninstall executed. Host inventory: **463 apps** (430 HKLM ARP, 30 HKCU ARP, 3 MSI-only; 554 ARP keys, 291 MSI products, 178 non-empty `DisplayIcon` values).
 
-**Scope:** The tier table covers a 2,303,488-byte development binary. A later optimized build recorded 158.74 ms median wall time and 109 ms median internal time for `--ultra-fast --json` over five runs. Neither series establishes release performance. These figures predate the 1.0.0 rebrand and are superseded for 1.0.0 release claims; identity and version are now generated from `bleek.conf` via `sync-config.ps1`.
+**Scope:** The tier table covers a 2,303,488-byte development binary. A later optimized build recorded 158.74 ms median wall time and 109 ms median internal time for `--ultra-fast --json` over five runs. Neither series establishes release performance. These figures predate the 0.1.0 rebrand and are superseded for 0.1.0 release claims; identity and version are now generated from `bleek.conf` via `sync-config.ps1`.
 
 **Timing method:** PowerShell `System.Diagnostics.Stopwatch` around `Process.Start` → stdout EOF + `WaitForExit()` (includes ~13–15 ms process startup, JSON serialization and stdout write). `scan elapsed_ms` is the in-process `run_scan` clock reported in the JSON.
 

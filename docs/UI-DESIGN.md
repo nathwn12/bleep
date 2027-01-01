@@ -1,6 +1,6 @@
 # bleek UI Design Spec — dense, scan-only desktop
 
-> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [1.0.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
 Target: `ui.blood` on `pkg/ui` 0.1.0 (Blood 0.0.25), 1120×720 pt. Benchmark: Geek Uninstaller 1.6.1.201 dense table. Clean-room: no Geek assets or strings.
 

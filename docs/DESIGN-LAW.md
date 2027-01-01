@@ -234,7 +234,7 @@ tracked sprint work; this section is the order of battle.
 UI-render screenshots only. It renders a deterministic generic
 `Vec<AppEntry>` fixture (no ARP/Store enumeration, no personal data,
 host paths, or user-specific versions) in a hidden window with the real native
-chrome, then writes `screenshot.png` and `about.png` into `<dir>`.
+chrome, then writes `screenshot.png` into `<dir>`.
 The 18-entry fixture uses generic everyday public app names (Discord,
 Spotify, Steam, Brave, Visual Studio Code, etc.) with fixed neutral
 versions, sizes and dates for documentation rendering only; no visible
