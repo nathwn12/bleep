@@ -51,9 +51,9 @@ All three files are `NotSigned`. Digests are SHA-256 of the exact files built fo
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `Desktop\bleek\bleek.exe` | 3,455,488 | `5DC162EB80F8890E2DC605A28812F6E61B73477BD94B860CB9E0587C44D0BAE7` |
-| `Desktop\bleek\bleek-cli.exe` | 3,455,488 | `667009BD35E896E96FE0F4C41E4F2199C977F329EF5A8D5B9F420D04279EC0E6` |
-| `Desktop\bleek\bleek-setup-1.0.0.exe` | 3,424,288 | `EFB72BDEA28E6D56C5EC6497C1EDD978807DF53C27A59F8D114527C956CF8641` |
+| `Desktop\bleek\bleek.exe` | 3,512,832 | `38EF5177EA99659292C8811BD739399F71FA5182FF85B1D90AB086BA9B25F62A` |
+| `Desktop\bleek\bleek-cli.exe` | 3,512,832 | `5920EBB1F686D789874794A82E64D775A085B43C0F66FC16B4AE54B482EC2634` |
+| `Desktop\bleek\bleek-setup-1.0.0.exe` | 3,476,676 | `2A33A924208A751C04913447A029FF1E3057CC96CBC00E66A2BD92F7B087A2EE` |
 
 Full VersionInfo, PE architecture/subsystem and identity checks are in [Artifact audit](docs/ARTIFACT-AUDIT.md).
 

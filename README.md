@@ -14,7 +14,7 @@
 </div>
 
 <p align="center"><img src="docs/screenshot.png" width="640" alt="Bleek main window"></p>
-<p align="center"><em>Deterministic documentation capture from the 18-entry everyday-Windows fixture (<code>bleek.exe --screenshot-dir &lt;dir&gt;</code>), rendered in a hidden window without focus steal — not owner-driven GUI verification. See the <a href="docs/about.png">About panel</a>.</em></p>
+<p align="center"><em>Deterministic documentation capture: 18 everyday-Windows fixture rows rendered with real public brand-style app icons (no owner apps, paths, or usernames), captured headlessly via <code>bleek.exe --screenshot-dir &lt;dir&gt;</code> in a hidden window without focus steal. This documentation capture does NOT count as owner-driven GUI verification ([DESIGN-LAW](docs/DESIGN-LAW.md) Law 4).</em></p>
 
 ## Quick Start
 
@@ -156,7 +156,7 @@ ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleek" installer\bleek.iss
 
 **Config-driven identity:** `bleek.conf` is the single source for name, version, publisher, description, AppId, registry key, mutex, executable names, icon and OS/architecture. `sync-config.ps1` and `build.ps1` regenerate `generated/identity.blood`, `generated/identity.h` + root `identity.h`, `generated/icon_embed.h` + root `icon_embed.h`, `generated/installer.inc.iss` and `package.blood`. No brand, version, AppId, registry key or path is hardcoded; edit `bleek.conf`, not generated files.
 
-**Measured hashes and Authenticode status:** see [RELEASE.md](RELEASE.md) and [Artifact audit](docs/ARTIFACT-AUDIT.md). Documentation capture mode (`bleek.exe --screenshot-dir <dir>`) renders `screenshot.png` and `about.png` from that fixed fixture and does not count as owner-driven GUI verification.
+**Measured hashes and Authenticode status:** see [RELEASE.md](RELEASE.md) and [Artifact audit](docs/ARTIFACT-AUDIT.md).
 
 ## Documentation
 

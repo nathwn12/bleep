@@ -72,6 +72,8 @@ pub shareable extern service WinNativeSys {
     fn is_moving() -> i32 = "bleek_is_moving"
     fn info(hwnd: u64, @ptr title: [u16], @ptr text: [u16]) -> i32 = "bleek_panel"
     fn info_capture(hwnd: u64, @ptr title: [u16], @ptr text: [u16], @ptr out: [u16]) -> i32 = "bleek_panel_capture"
+    fn fixture_icons(@ptr dir: [u16]) -> i32 = "bleek_fixture_icons"
+    fn fixture_icons_cleanup(@ptr dir: [u16]) -> i32 = "bleek_fixture_icons_cleanup"
     fn cache(hwnd: u64, @ptr name: [u16], @ptr path: [u16], @ptr source: [u16], @ptr code: [u16], apply: i32) -> i32 = "bleek_cache"
     fn menu(hwnd: u64, index: i32, state: i32) -> i32 = "bleek_menu"
     fn caption(hwnd: u64, height: i32, buttons: i32, menus: i32) -> i32 = "bleek_caption"

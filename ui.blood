@@ -1288,9 +1288,35 @@ pub fn about_text() -> str {
     "${DISPLAY} ${VERSION}  ·  ${SUPPORT}\nA fast, portable Windows uninstaller written in Blood.\n\nCreated by:\t@${PUBLISHER}\nGitHub:\thttps://github.com/${PUBLISHER}\nLicense:\tMIT License  ·  © 2026 ${PUBLISHER}\n\nBlood:\t© 2026 Anomaly  ·  MIT License\nCinzel:\tSIL Open Font License 1.1"
 }
 
+/// Public brand icon slugs for the 18 deterministic fixture rows (1:1 by index).
+/// Every ICO is embedded from assets/fixture-icons/ -- no owner-machine icons.
+pub fn capture_fixture_icon_slugs() -> Vec<str> {
+    let slugs: Vec<str> = []
+    slugs.push("discord")
+    slugs.push("spotify")
+    slugs.push("steam")
+    slugs.push("brave")
+    slugs.push("visual-studio-code")
+    slugs.push("obs-studio")
+    slugs.push("7-zip")
+    slugs.push("inno-setup")
+    slugs.push("microsoft-edge")
+    slugs.push("git")
+    slugs.push("nodejs")
+    slugs.push("python")
+    slugs.push("vlc")
+    slugs.push("notepad-plus-plus")
+    slugs.push("nvidia")
+    slugs.push("blender")
+    slugs.push("docker")
+    slugs.push("firefox")
+    slugs
+}
+
 /// Deterministic everyday-Windows inventory for `--screenshot-dir` UI-render capture only.
 /// Fixed values, no ARP/Store enumeration, no host paths, no user-specific data.
 pub fn capture_fixture_apps() -> Vec<AppEntry> {
+    let slugs = capture_fixture_icon_slugs()
     let names: [str] = [
         "Discord", "Spotify", "Steam", "Brave", "Visual Studio Code", "OBS Studio", "7-Zip", "Inno Setup 6",
         "Microsoft Edge", "Git", "Node.js", "Python 3.13", "VLC media player", "Notepad++",
@@ -1325,7 +1351,7 @@ pub fn capture_fixture_apps() -> Vec<AppEntry> {
             publisher: publishers[i].clone(),
             version: versions[i].clone(),
             install_location: "",
-            display_icon: "",
+            display_icon: "fixture-icons/${slugs[i]}.ico,0",
             uninstall_string: "",
             quiet_uninstall: "",
             msi: false,
@@ -1348,6 +1374,31 @@ fn init_main_chrome(mut s: AppState) needs { WinNativeSys } {
     }
 }
 
+/// Point each fixture row at its materialized public brand ICO inside <dir>.
+fn bind_capture_fixture_icons(mut s: AppState, dir: str) {
+    let slugs = capture_fixture_icon_slugs()
+    let i: u64 = 0
+    while i < s.apps.len() && i < slugs.len() {
+        s.apps[i].display_icon = "${dir}\\fixture-icons\\${slugs[i]}.ico,0"
+        i = i + 1
+    }
+}
+
+/// Upload the fixture's public brand ICOs into the visible GPU icon slots.
+fn load_capture_fixture_icons(mut s: AppState, host: u64) needs { ui.WindowHost, WinIconSys } {
+    let slot: u64 = 0
+    while slot < s.order.len() {
+        let app_ix = s.order[slot]
+        if app_ix < s.apps.len() {
+            let p = normalize_icon_path(s.apps[app_ix].display_icon)
+            let id = load_app_icon(host, p).unwrap_or(ui.ImageId.none())
+            while s.icon_ids.len() <= slot { s.icon_ids.push(ui.ImageId.none()) }
+            s.icon_ids[slot] = id
+        }
+        slot = slot + 1
+    }
+}
+
 /// Documentation capture mode: hidden window, deterministic fixture, real native chrome.
 /// Writes `<dir>\screenshot.png` (GPU frame) and `<dir>\about.png` (native panel).
 /// Skips all startup side effects, real enumeration, and removal/scan/trace flows.
@@ -1355,6 +1406,8 @@ pub fn run_capture_gui(dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, WinIco
     let state = empty_state()
     state.apps = capture_fixture_apps()
     state.loading = false
+    let _ = WinNativeSys.fixture_icons(wide(dir))
+    bind_capture_fixture_icons(mut state, dir)
     apply_inventory_tail(mut state)
     state.status = "Sample inventory"
     let custom = asset_path(true)
@@ -1399,6 +1452,7 @@ pub fn run_capture_gui(dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, WinIco
         let host = r.window_handle(WinId.Main)
         if host != 0u64 && state.brand is .None {
             state.brand = Option.Some(load_app_icon(host, brand_path).unwrap_or(ui.ImageId.none()))
+            load_capture_fixture_icons(mut state, host)
             r.invalidate(WinId.Main)
         }
         if state.capture_shot && !state.capture_done {
@@ -1406,6 +1460,7 @@ pub fn run_capture_gui(dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, WinIco
             let shot = "${dir}\\screenshot.png"
             let _ = r.with_window(WinId.Main, |mut w| { let _ = ui.Window.screenshot(w, shot) })
             let _ = WinNativeSys.info_capture(host, wide(about_title()), wide(about_text()), wide("${dir}\\about.png"))
+            let _ = WinNativeSys.fixture_icons_cleanup(wide(dir))
             r.request_quit()
         }
     }
@@ -5883,7 +5938,9 @@ test "confirmed review path builds apply payloads only from checked items" {
 
 test "documentation capture fixture is realistic, host-neutral and deterministic" {
     let apps = capture_fixture_apps()
+    let slugs = capture_fixture_icon_slugs()
     assert apps.len() == 18u64
+    assert slugs.len() == 18u64
     assert apps_inventory_equal(apps.clone(), capture_fixture_apps())
     let host_banned = ["nathan", "c:\\", "c:/", "users\\", "appdata", "program files",
         "sample app", "demo utility", "example editor", "placeholder player",
@@ -5900,7 +5957,7 @@ test "documentation capture fixture is realistic, host-neutral and deterministic
         assert a.name == required[i]
         assert a.publisher.len() > 0u64 && a.version.len() > 0u64
         assert a.install_date.starts_with("2025-") || a.install_date.starts_with("2026-")
-        assert a.display_icon == ""
+        assert a.display_icon == "fixture-icons/${slugs[i]}.ico,0"
         assert a.install_location == ""
         assert a.uninstall_string == ""
         assert a.quiet_uninstall == ""
@@ -5911,8 +5968,18 @@ test "documentation capture fixture is realistic, host-neutral and deterministic
             assert !a.name.lower().contains(bad)
             assert !a.publisher.lower().contains(bad)
             assert !a.source.lower().contains(bad)
+            assert !a.display_icon.lower().contains(bad)
         }
         i = i + 1
+    }
+    let s_icons = empty_state()
+    s_icons.apps = capture_fixture_apps()
+    bind_capture_fixture_icons(mut s_icons, "Z:\\capture-out")
+    let k: u64 = 0
+    while k < s_icons.apps.len() {
+        assert s_icons.apps[k].display_icon == "Z:\\capture-out\\fixture-icons\\${slugs[k]}.ico,0"
+        assert normalize_icon_path(s_icons.apps[k].display_icon).ends_with("${slugs[k]}.ico")
+        k = k + 1
     }
     assert unknown == 2u64
     assert total == 5287766016u64

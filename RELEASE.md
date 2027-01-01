@@ -14,11 +14,11 @@ Two editions ship from the same code, with all product identity and version take
 
 | File | Bytes | SHA-256 | Authenticode |
 | --- | ---: | --- | --- |
-| `Desktop\bleek\bleek.exe` | 3,455,488 | `5DC162EB80F8890E2DC605A28812F6E61B73477BD94B860CB9E0587C44D0BAE7` | `NotSigned` |
-| `Desktop\bleek\bleek-cli.exe` | 3,455,488 | `667009BD35E896E96FE0F4C41E4F2199C977F329EF5A8D5B9F420D04279EC0E6` | `NotSigned` |
-| `Desktop\bleek\bleek-setup-1.0.0.exe` | 3,424,288 | `EFB72BDEA28E6D56C5EC6497C1EDD978807DF53C27A59F8D114527C956CF8641` | `NotSigned` |
+| `Desktop\bleek\bleek.exe` | 3,512,832 | `38EF5177EA99659292C8811BD739399F71FA5182FF85B1D90AB086BA9B25F62A` | `NotSigned` |
+| `Desktop\bleek\bleek-cli.exe` | 3,512,832 | `5920EBB1F686D789874794A82E64D775A085B43C0F66FC16B4AE54B482EC2634` | `NotSigned` |
+| `Desktop\bleek\bleek-setup-1.0.0.exe` | 3,476,676 | `2A33A924208A751C04913447A029FF1E3057CC96CBC00E66A2BD92F7B087A2EE` | `NotSigned` |
 
-Documentation captures (measured): `docs/screenshot.png` (108,159 B, `F96B9D5CD68F775AD2C44B28AF2CAB96E9647AE56824411534B75CBFF06DA788`) and `docs/about.png` (13,442 B, `526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md). **No GitHub release, tag or publish has happened yet.**
+Documentation captures (measured): `docs/screenshot.png` (113,539 B, `34CE85D507DB9BBC1874CA8A45513EF3D7526CE1821C18A80A8A971EB1327EC5`) and `docs/about.png` (13,442 B, `526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md). **No GitHub release, tag or publish has happened yet.**
 
 ## No backwards compatibility
 

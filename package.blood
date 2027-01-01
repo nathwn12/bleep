@@ -77,10 +77,11 @@ Package {
             "DeleteDC",
             "DeleteObject",
             "bleek_panel_capture",
-            "bleek_capture_window"
+            "bleek_capture_window",
+            "bleek_fixture_icons", "bleek_fixture_icons_cleanup"
         ]
         windows: Link {
-            c_sources: ["osguard.c", "caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c", "capture.c"]
+            c_sources: ["osguard.c", "caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c", "capture.c", "fixture_icons.c"]
             libs: ["libvcruntime.lib", "wintrust.lib", "crypt32.lib", "ole32.lib", "uuid.lib", "comctl32.lib", "kernel32.lib", "advapi32.lib", "shlwapi.lib", "oleaut32.lib", "taskschd.lib", "srclient.lib", "runtimeobject.lib", "msi.lib", "user32.lib", "dwmapi.lib", "gdi32.lib", "shell32.lib", "windowscodecs.lib"]
         }
     }
