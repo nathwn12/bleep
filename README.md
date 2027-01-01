@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/bleek-poster.png" alt="Bleek — clean-room Windows uninstaller" width="720">
+  <img src="assets/bleek-banner.png" alt="Bleek - clean-room Windows uninstaller" width="960">
   <h1>Bleek</h1>
   <p><strong>Uninstall desktop and Store apps, then review every leftover before anything is deleted.</strong></p>
   <p><code>v1.0.0</code> · <code>Windows 10 1607 (14393)+ / 11 x64</code> · <code>MIT</code> · <code>English · Unsigned</code></p>
