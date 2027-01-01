@@ -2,19 +2,19 @@
   <img src="assets/bleek-banner.png" alt="Bleek - clean-room Windows uninstaller" width="960">
   <h1>Bleek</h1>
   <p><strong>Uninstall desktop and Store apps, then review every leftover before anything is deleted.</strong></p>
-  <p><code>v1.0.0</code> · <code>Windows 10 1607 (14393)+ / 11 x64</code> · <code>MIT</code> · <code>English · Unsigned</code></p>
+  <p><img src="https://img.shields.io/badge/version-v1.0.0-F9726E" alt="Version"> <img src="https://img.shields.io/badge/Windows-10%201607%20(14393)%2B%20%2F%2011%20x64-170F12" alt="Platform"> <img src="https://img.shields.io/badge/license-MIT-FFF0EA" alt="License"> <img src="https://img.shields.io/badge/signature-unsigned-F9726E" alt="Signature"></p>
   <p>
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="#use-it">Use it</a> ·
-    <a href="#automate-it">Automate it</a> ·
-    <a href="#build-it">Build it</a> ·
-    <a href="#safety-and-recovery">Safety</a> ·
+    <a href="#quick-start">Quick Start</a> •
+    <a href="#use-it">Use it</a> •
+    <a href="#automate-it">Automate it</a> •
+    <a href="#build-it">Build it</a> •
+    <a href="#safety-and-recovery">Safety</a> •
     <a href="#documentation">Docs</a>
   </p>
 </div>
 
-<p align="center"><img src="docs/screenshot.png" width="640" alt="Bleek main window"></p>
-<p align="center"><em>Deterministic documentation capture: 18 everyday-Windows fixture rows rendered with real public brand-style app icons (no owner apps, paths, or usernames), captured headlessly via <code>bleek.exe --screenshot-dir &lt;dir&gt;</code> in a hidden window without focus steal. This documentation capture does NOT count as owner-driven GUI verification ([DESIGN-LAW](docs/DESIGN-LAW.md) Law 4).</em></p>
+<p align="center"><img src="docs/screenshot.png" width="604" alt="Bleek main window"></p>
+<p align="center"><em>Deterministic documentation capture: 18 everyday-Windows fixture rows rendered with real public brand-style app icons (no owner apps, paths, or usernames), captured headlessly via <code>bleek.exe --screenshot-dir &lt;dir&gt;</code> in a hidden window without focus steal. This documentation capture does NOT count as owner-driven GUI verification (<a href="docs/DESIGN-LAW.md">DESIGN-LAW</a> Law 4).</em></p>
 
 ## Quick Start
 
