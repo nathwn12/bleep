@@ -1,0 +1,65 @@
+{
+  "name": "Bleek",
+  "tagline": "Uninstall desktop and Store apps, then review every leftover before anything is deleted.",
+  "version": {
+    "file": "bleek.conf",
+    "regex": "\"version\":\\s*\"([^\"]+)\""
+  },
+  "banner": {
+    "src": "assets/bleek-banner.png",
+    "width": 960,
+    "alt": "Bleek - clean-room Windows uninstaller"
+  },
+  "badges": [
+    {
+      "label": "version",
+      "message": "v{version}",
+      "color": "F9726E",
+      "alt": "Version"
+    },
+    {
+      "label": "Windows",
+      "message": "10 1607+ / 11 x64",
+      "color": "170F12",
+      "alt": "Platform"
+    },
+    {
+      "label": "license",
+      "message": "MIT",
+      "color": "FFF0EA",
+      "alt": "License"
+    },
+    {
+      "label": "signature",
+      "message": "unsigned",
+      "color": "F9726E",
+      "alt": "Signature"
+    }
+  ],
+  "nav": [
+    {
+      "label": "Quick Start",
+      "href": "#quick-start"
+    },
+    {
+      "label": "Use it",
+      "href": "#use-it"
+    },
+    {
+      "label": "Automate it",
+      "href": "#automate-it"
+    },
+    {
+      "label": "Build it",
+      "href": "#build-it"
+    },
+    {
+      "label": "Safety",
+      "href": "#safety-and-recovery"
+    },
+    {
+      "label": "Docs",
+      "href": "#documentation"
+    }
+  ]
+}

@@ -1,17 +1,18 @@
+<!-- readme-kit:begin hero -->
 <div align="center">
-  <img src="assets/bleek-banner.png" alt="Bleek - clean-room Windows uninstaller" width="960">
-  <h1>Bleek</h1>
-  <p><strong>Uninstall desktop and Store apps, then review every leftover before anything is deleted.</strong></p>
-![Version](https://img.shields.io/badge/version-v0.1.0-DA2F52) ![Platform](https://img.shields.io/badge/Windows-10%2F11%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
-  <p>
-    <a href="#quick-start">Quick Start</a> •
-    <a href="#use-it">Use it</a> •
-    <a href="#automate-it">Automate it</a> •
-    <a href="#build-it">Build it</a> •
-    <a href="#safety-and-recovery">Safety</a> •
-    <a href="#documentation">Docs</a>
-  </p>
+
+<img src="assets/bleek-banner.png" alt="Bleek - clean-room Windows uninstaller" width="960">
+
+<h1>Bleek</h1>
+
+**Uninstall desktop and Store apps, then review every leftover before anything is deleted.**
+
+![Version](https://img.shields.io/badge/version-v0.1.0-F9726E) ![Platform](https://img.shields.io/badge/Windows-10%201607%2B%20%2F%2011%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
+
+[Quick Start](#quick-start) • [Use it](#use-it) • [Automate it](#automate-it) • [Build it](#build-it) • [Safety](#safety-and-recovery) • [Docs](#documentation)
+
 </div>
+<!-- readme-kit:end hero -->
 
 <p align="center"><img src="docs/screenshot.png" width="604" alt="Bleek main window"></p>
 <p align="center"><em>Deterministic documentation capture: 18 everyday-Windows fixture rows rendered with real public brand-style app icons (no owner apps, paths, or usernames), captured headlessly via <code>bleek.exe --screenshot-dir &lt;dir&gt;</code> in a hidden window without focus steal. This documentation capture does NOT count as owner-driven GUI verification (<a href="docs/DESIGN-LAW.md">DESIGN-LAW</a> Law 4).</em></p>
