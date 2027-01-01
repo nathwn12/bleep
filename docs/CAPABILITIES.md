@@ -20,7 +20,7 @@ Use [Windows uninstall workflows](UNINSTALLERS.md) to choose a removal method. T
 `--screenshot-dir <dir>` renders deterministic documentation screenshots
 into `<dir>` (`screenshot.png` from the hidden GPU window and `about.png`
 from the native About panel; in this repo `docs/screenshot.png`,
-108,159 B, SHA-256 `F96B9D5CD68F775AD2C44B28AF2CAB96E9647AE56824411534B75CBFF06DA788`,
+113,539 B, SHA-256 `34CE85D507DB9BBC1874CA8A45513EF3D7526CE1821C18A80A8A971EB1327EC5`,
 and `docs/about.png`, 13,442 B, SHA-256
 `526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`).
 It uses an 18-entry fixed generic `Vec<AppEntry>` fixture of everyday public
