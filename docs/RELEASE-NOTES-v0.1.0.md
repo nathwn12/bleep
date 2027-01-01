@@ -24,7 +24,7 @@ Bleep is a clean-room uninstaller for **Windows 10 1607 (build 14393)+ or Window
 | Edition | Assets | How to use |
 | --- | --- | --- |
 | Portable | `Desktop\bleep\bleep.exe` (AMD64 Windows GUI), `Desktop\bleep\bleep-cli.exe` (AMD64 Windows CUI) | Run directly; no installation, scheduled task or startup entry. |
-| Installer | `Desktop\bleep\bleep-setup-0.1.0.exe` (Inno Setup 6.7.4; i386 GUI stub with x64 payload) | Installs both executables and an optional desktop shortcut. Requires administrator privileges. Its uninstaller offers its own optional leftover scan and forced removal. |
+| Installer | `Desktop\bleep\bleep-setup.exe` (Inno Setup 6.7.4; i386 GUI stub with x64 payload) | Installs both executables and an optional desktop shortcut. Requires administrator privileges. Its uninstaller offers its own optional leftover scan and forced removal. |
 
 ## What's new in 0.1.0
 
@@ -53,7 +53,7 @@ All three files are `NotSigned`. Digests are SHA-256 of the exact files built fo
 | --- | ---: | --- |
 | `Desktop\bleep\bleep.exe` | 3,512,320 | `611DF34B79960F35B951E86918BAC427BB1CC48AF83A40003FBD2E6697D5D354` |
 | `Desktop\bleep\bleep-cli.exe` | 3,512,320 | `13DF154E16527A15C3DA432E32F4320F073729F7536FAC9DD7542B5EECF655D8` |
-| `Desktop\bleep\bleep-setup-0.1.0.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` |
+| `Desktop\bleep\bleep-setup.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` |
 
 Full VersionInfo, PE architecture/subsystem and identity checks are in [Artifact audit](docs/ARTIFACT-AUDIT.md).
 
@@ -65,7 +65,7 @@ blood lint
 blood test
 pwsh -File .\build.ps1
 ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss
-$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup-0.1.0.exe")
+$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status

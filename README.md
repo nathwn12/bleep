@@ -41,7 +41,7 @@ Local test builds put all three 0.1.0 artifacts together in `Desktop\bleep\`:
 | Edition | Files in `Desktop\bleep\` | How to run | Notes |
 | --- | --- | --- | --- |
 | **Portable** | `bleep.exe` (GUI), `bleep-cli.exe` (console) | Run directly | No installation, scheduled task or startup entry. |
-| **Installer** | `bleep-setup-0.1.0.exe` | Run setup (admin) | Installs both executables, offers an optional desktop shortcut; its uninstaller has its own leftover scan. |
+| **Installer** | `bleep-setup.exe` | Run setup (admin) | Installs both executables, offers an optional desktop shortcut; its uninstaller has its own leftover scan. |
 
 **Remove an app:**
 

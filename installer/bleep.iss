@@ -38,7 +38,7 @@ DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 SetupIconFile={#SetupIconFile}
 UninstallDisplayIcon={app}\{#GuiExe}
-OutputBaseFilename={#ProductLower}-setup-{#AppVersion}
+OutputBaseFilename={#ProductLower}-setup
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

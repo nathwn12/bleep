@@ -5,14 +5,14 @@ Identity, version, registry key, mutex, executable names, AppId and OS support a
 Two editions are candidates:
 
 - **Portable:** `Desktop\bleep\bleep.exe` (GUI) + `Desktop\bleep\bleep-cli.exe` (console), built by `pwsh -File .\build.ps1` and copied with forced overwrite into `Desktop\bleep\`.
-- **Installer:** `Desktop\bleep\bleep-setup-0.1.0.exe`, built by `ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss` (includes `generated/installer.inc.iss`).
+- **Installer:** `Desktop\bleep\bleep-setup.exe`, built by `ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss` (includes `generated/installer.inc.iss`).
 
 ## Verify the candidate
 
 Run these read-only checks from the directory containing the proposed GitHub assets. Measured final SHA-256 digests and sizes are in [ARTIFACT-AUDIT.md](ARTIFACT-AUDIT.md) and [RELEASE.md](../RELEASE.md); do not invent values or carry over figures from earlier builds:
 
 ```powershell
-$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup-0.1.0.exe")
+$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status
@@ -25,13 +25,13 @@ Final measured hashes (all `NotSigned`):
 | --- | ---: | --- | --- |
 | `Desktop\bleep\bleep.exe` | 3,512,320 | `611DF34B79960F35B951E86918BAC427BB1CC48AF83A40003FBD2E6697D5D354` | `NotSigned` |
 | `Desktop\bleep\bleep-cli.exe` | 3,512,320 | `13DF154E16527A15C3DA432E32F4320F073729F7536FAC9DD7542B5EECF655D8` | `NotSigned` |
-| `Desktop\bleep\bleep-setup-0.1.0.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | `NotSigned` |
+| `Desktop\bleep\bleep-setup.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | `NotSigned` |
 
 - [x] Compared each digest, size, signature and PE detail with the measured final build; recorded in [ARTIFACT-AUDIT.md](ARTIFACT-AUDIT.md). Expect `NotSigned` on all editions; SmartScreen may warn.
 - [x] Confirmed Windows file and product versions on `bleep.exe` and `bleep-cli.exe` match `bleep.conf` (stamped by `rcedit.exe` from `$($c.version).0`, `$c.display`, `$c.description`, `$c.gui_exe`, `$c.name`).
 - [x] Confirmed the setup edition identity matches `generated/installer.inc.iss` (AppName, AppVersion, VersionInfoVersion, AppId, AppMutex, MinVersion, ArchitecturesAllowed, RegKey).
 - [x] Final local gates passed for this revision: `blood check` ok, `blood lint` 0 errors / 0 warnings, `blood test` 279 passed / 0 failed / 0 refused, `build.ps1` ok, `ISCC` (Inno Setup 6.7.4) 0 warnings. Re-run and repeat the audit if any artifact changes.
-- [x] Final `Desktop\bleep\` copies of `bleep.exe`, `bleep-cli.exe` and `bleep-setup-0.1.0.exe` measured with `Get-FileHash`; sizes, SHA-256 digests, PE architecture/subsystem, VersionInfo and `NotSigned` status recorded in [ARTIFACT-AUDIT.md](ARTIFACT-AUDIT.md).
+- [x] Final `Desktop\bleep\` copies of `bleep.exe`, `bleep-cli.exe` and `bleep-setup.exe` measured with `Get-FileHash`; sizes, SHA-256 digests, PE architecture/subsystem, VersionInfo and `NotSigned` status recorded in [ARTIFACT-AUDIT.md](ARTIFACT-AUDIT.md).
 - [x] Final gates for these exact assets: `blood check` / `blood lint` / `blood test`, `build.ps1`, `ISCC` compile and readme-kit lint (see RELEASE.md).
 
 ## Test removal with a disposable app
@@ -47,6 +47,6 @@ Final measured hashes (all `NotSigned`):
 
 - [x] GitHub repository rename to `nathwn12/bleep` (done; old URLs redirect).
 - [ ] Create and push tag `v0.1.0` (awaiting owner approval).
-- [ ] Publish GitHub release `v0.1.0` with [docs/RELEASE-NOTES-v0.1.0.md](../docs/RELEASE-NOTES-v0.1.0.md) and attach the audited `Desktop\bleep\bleep.exe`, `Desktop\bleep\bleep-cli.exe` and `Desktop\bleep\bleep-setup-0.1.0.exe` with their measured SHA-256 digests (awaiting owner approval).
+- [ ] Publish GitHub release `v0.1.0` with [docs/RELEASE-NOTES-v0.1.0.md](../docs/RELEASE-NOTES-v0.1.0.md) and attach the audited `Desktop\bleep\bleep.exe`, `Desktop\bleep\bleep-cli.exe` and `Desktop\bleep\bleep-setup.exe` with their measured SHA-256 digests (awaiting owner approval).
 - [ ] Download each published release asset and compare its SHA-256 with the recorded audit (awaiting owner approval — no release exists yet).
 - [x] Release notes state Windows 10 1607 (build 14393)+ or Windows 11 x64 (AMD64 runtime), English-only support, both editions, unsigned status, optional in-depth leftover scan (default on, can be disabled), user-confirmed deletion of checked leftovers via **Delete selected (N)**, forced batch removal (GUI multi-select, installer **Force selected (N) (restart)** for checked items only with unchecked items never deleted, CLI `--force-batch` with `--yes`), migration caveats, recovery limits and untested scenarios.

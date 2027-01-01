@@ -10,9 +10,9 @@ Final measured audit for the Bleep 0.1.0 candidate built with `build.ps1` and co
 | --- | ---: | --- | --- | --- | --- |
 | `Desktop\bleep\bleep.exe` (portable GUI) | 3,512,320 | `611DF34B79960F35B951E86918BAC427BB1CC48AF83A40003FBD2E6697D5D354` | AMD64 / Windows GUI | ProductName=Bleep, FileDescription=Bleep uninstaller, FileVersion=0.1.0.0, ProductVersion=0.1.0.0, InternalName=bleep, OriginalFilename=bleep.exe | `NotSigned` |
 | `Desktop\bleep\bleep-cli.exe` (console) | 3,512,320 | `13DF154E16527A15C3DA432E32F4320F073729F7536FAC9DD7542B5EECF655D8` | AMD64 / Windows CUI | ProductName=Bleep, FileDescription=Bleep uninstaller, FileVersion=0.1.0.0, ProductVersion=0.1.0.0, InternalName=bleep, OriginalFilename=bleep-cli.exe | `NotSigned` |
-| `Desktop\bleep\bleep-setup-0.1.0.exe` (installer) | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | i386 GUI stub / x64 payload | ProductName=Bleep, FileDescription=Bleep Setup, FileVersion=0.1.0.0, ProductVersion=0.1.0, CompanyName=nathwn12 | `NotSigned` |
+| `Desktop\bleep\bleep-setup.exe` (installer) | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | i386 GUI stub / x64 payload | ProductName=Bleep, FileDescription=Bleep Setup, FileVersion=0.1.0.0, ProductVersion=0.1.0, CompanyName=nathwn12 | `NotSigned` |
 
-The GUI and CLI PE resources now carry their own distinct `OriginalFilename` (`bleep.exe` vs `bleep-cli.exe`), while sharing ProductName, FileDescription, FileVersion, ProductVersion and InternalName. The x64 payloads embedded by ISCC in `bleep-setup-0.1.0.exe` match the corresponding repo-root and `Desktop\bleep\` hashes of `bleep.exe` and `bleep-cli.exe` above.
+The GUI and CLI PE resources now carry their own distinct `OriginalFilename` (`bleep.exe` vs `bleep-cli.exe`), while sharing ProductName, FileDescription, FileVersion, ProductVersion and InternalName. The x64 payloads embedded by ISCC in `bleep-setup.exe` match the corresponding repo-root and `Desktop\bleep\` hashes of `bleep.exe` and `bleep-cli.exe` above.
 
 **Documentation capture fixture (`docs/screenshot.png`):** 113,410 B, SHA-256 `16477115A3D1374A43CA564B19EECD764B47EB52DC70FD071A006DC2601CCA77`. The `--screenshot-dir <dir>` fixture uses 18 real public brand-style 48×48 ICOs embedded in `fixture_icons.c` (`#embed` from `assets/fixture-icons/`); the native helper materializes them **only** inside the explicit capture directory's `<dir>\fixture-icons\` subfolder and deletes its 18 named files and the empty subfolder immediately after capture. The fixture inventory contains no owner data or host paths, skips ARP/Store enumeration and all removal/scan/trace flows, and renders in a hidden window. No host files outside the explicit capture dir are created or mutated.
 
@@ -21,7 +21,7 @@ Local test builds deliver all three artifacts together in `Desktop\bleep\` (the 
 Reproduce with:
 
 ```powershell
-$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup-0.1.0.exe")
+$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status

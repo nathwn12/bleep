@@ -5,7 +5,7 @@ For **Windows 10 1607 (build 14393)+ or Windows 11 x64** (AMD64 runtime). `bleep
 Two editions ship from the same code, with all product identity and version taken solely from `bleep.conf` via `sync-config.ps1` (generated `identity.blood`, `identity.h`, a root `identity.h` copy and `installer.inc.iss`; no hardcoded brand, version, AppId, registry key or path):
 
 - **Portable:** `Desktop\bleep\bleep.exe` (AMD64 Windows GUI) and `Desktop\bleep\bleep-cli.exe` (AMD64 Windows CUI) — run directly, no installation, scheduled task or startup entry.
-- **Installer:** `Desktop\bleep\bleep-setup-0.1.0.exe` — built with Inno Setup 6.7.4 from `installer/bleep.iss` (which includes `generated/installer.inc.iss`), installs both executables and offers an optional desktop shortcut. Its uninstaller offers an **optional in-depth leftover scan** (skippable), explicit **Delete selected (N)** confirmation before any checked leftover is removed, checked-only **Force selected (N) (restart)** with locked checked-file deletion scheduled on restart, and protection of `Software\Bleep\Recovery` records in every hive. **Unchecked items are never deleted**: only `bleep.exe` and `bleep-cli.exe` in `{app}` start checked, other files/directories (possible user data) start unchecked, and the scan covers `HKLM` plus every loaded user SID under `HKEY_USERS` (labeled `HKU\<SID> [username]`), per-user profile Desktop and Start Menu Programs shortcuts, and `Run` values pointing to `{app}\bleep.exe`. Only currently loaded user hives and profile roots are scanned; offline profiles and redirected OneDrive-known-folder locations are not resolved separately.
+- **Installer:** `Desktop\bleep\bleep-setup.exe` — built with Inno Setup 6.7.4 from `installer/bleep.iss` (which includes `generated/installer.inc.iss`), installs both executables and offers an optional desktop shortcut. Its uninstaller offers an **optional in-depth leftover scan** (skippable), explicit **Delete selected (N)** confirmation before any checked leftover is removed, checked-only **Force selected (N) (restart)** with locked checked-file deletion scheduled on restart, and protection of `Software\Bleep\Recovery` records in every hive. **Unchecked items are never deleted**: only `bleep.exe` and `bleep-cli.exe` in `{app}` start checked, other files/directories (possible user data) start unchecked, and the scan covers `HKLM` plus every loaded user SID under `HKEY_USERS` (labeled `HKU\<SID> [username]`), per-user profile Desktop and Start Menu Programs shortcuts, and `Run` values pointing to `{app}\bleep.exe`. Only currently loaded user hives and profile roots are scanned; offline profiles and redirected OneDrive-known-folder locations are not resolved separately.
 
 <p align="center"><img src="docs/screenshot.png" width="640" alt="Bleep main window"></p>
 
@@ -15,7 +15,7 @@ Two editions ship from the same code, with all product identity and version take
 | --- | ---: | --- | --- |
 | `Desktop\bleep\bleep.exe` | 3,512,320 | `611DF34B79960F35B951E86918BAC427BB1CC48AF83A40003FBD2E6697D5D354` | `NotSigned` |
 | `Desktop\bleep\bleep-cli.exe` | 3,512,320 | `13DF154E16527A15C3DA432E32F4320F073729F7536FAC9DD7542B5EECF655D8` | `NotSigned` |
-| `Desktop\bleep\bleep-setup-0.1.0.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | `NotSigned` |
+| `Desktop\bleep\bleep-setup.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | `NotSigned` |
 
 Documentation capture (measured): `docs/screenshot.png` (113,410 B, `16477115A3D1374A43CA564B19EECD764B47EB52DC70FD071A006DC2601CCA77`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md). **No GitHub release, tag or publish has happened yet.**
 
@@ -38,7 +38,7 @@ Select an app and press **Enter** to open the Action menu, then choose **Uninsta
 Reproduce the measurements from the candidate assets:
 
 ```powershell
-$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup-0.1.0.exe")
+$assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status
