@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 // Per-app removal window (Revo/Geek model, clean-room implementation).
 // One window, three auto phases (no Step N of 4 chrome, no Back/Next/Finish chain):
@@ -8,7 +8,7 @@ namespace bleek
 //                [Delete selected (N)] [Close].
 //   C Removed  - plain summary and Close only. A finished scan with zero items goes
 //                straight here. A failed purge stays honest: folder not removed yet,
-//                exact .bleek-{tag} path, Retry folder removal + quiet Undo removal.
+//                exact .bleep-{tag} path, Retry folder removal + quiet Undo removal.
 //
 // Tree rules (ui.blood owns the message handlers; this file owns the layout + pure cascade):
 //   Group order: Folders -> Shortcuts -> Registry -> Services -> Tasks.
@@ -126,7 +126,7 @@ pub fn scan_depth_for_app_sync(mut s: AppState) needs { std.sys.Fs, std.sys.Env,
 fn dscan_file(kind: str) -> str needs { WinRegSys, WinNativeSys } {
     let dir = env_var("TEMP").unwrap_or("")
     if dir.len() == 0u64 { return "" }
-    let leaf = "bleek-dscan-${WinNativeSys.process_id()}-$kind.tsv"
+    let leaf = "bleep-dscan-${WinNativeSys.process_id()}-$kind.tsv"
     if dir.ends_with("\\") { "${dir}$leaf" } else { "${dir}\\$leaf" }
 }
 
@@ -142,7 +142,7 @@ fn dscan_cleanup_files() needs { WinRegSys, WinNativeSys } {
 }
 
 /// Start the leftover scan off-thread: write the request file, spawn a
-/// child copy of this process (--bleek-depth-scan, store.c pattern),
+/// child copy of this process (--bleep-depth-scan, store.c pattern),
 /// set depth_scanning. Completion is applied by poll_depth_scan on a
 /// DepthTick; `cont` names the caller continuation. Returns true when
 /// the async scan is in flight (caller returns and lets the poll apply
@@ -218,7 +218,7 @@ pub fn poll_depth_scan(mut s: AppState) -> bool needs { std.sys.Fs, std.sys.Env,
     true
 }
 
-// ---- Off-thread scan job files (parent GUI <-> --bleek-depth-scan child) ----
+// ---- Off-thread scan job files (parent GUI <-> --bleep-depth-scan child) ----
 // TSV with %-escaping for %, tab, CR, LF so any field survives one line.
 
 pub fn dscan_escape(s: str) -> str {
@@ -290,7 +290,7 @@ pub fn encode_dscan_request(app: AppEntry, tier: u8, removal_done: bool) -> str 
     let rd = if removal_done { "1" } else { "0" }
     let sys = if app.system_component { "1" } else { "0" }
     let msi = if app.msi { "1" } else { "0" }
-    let out = "BLEEKDSCAN1\t${tier}\t$rd\n$sys\n${dscan_escape(app.name)}\n${dscan_escape(app.publisher)}\n${dscan_escape(app.version)}\n${dscan_escape(app.install_location)}\n${dscan_escape(app.display_icon)}\n${dscan_escape(app.uninstall_string)}\n${dscan_escape(app.quiet_uninstall)}\n$msi\n${dscan_escape(app.source)}\n${app.size_bytes}\n${dscan_escape(app.install_date)}\n"
+    let out = "BLEEPDSCAN1\t${tier}\t$rd\n$sys\n${dscan_escape(app.name)}\n${dscan_escape(app.publisher)}\n${dscan_escape(app.version)}\n${dscan_escape(app.install_location)}\n${dscan_escape(app.display_icon)}\n${dscan_escape(app.uninstall_string)}\n${dscan_escape(app.quiet_uninstall)}\n$msi\n${dscan_escape(app.source)}\n${app.size_bytes}\n${dscan_escape(app.install_date)}\n"
     out
 }
 
@@ -298,7 +298,7 @@ pub fn parse_dscan_request(text: str) -> Option<DscanRequest> {
     let lines = dscan_lines(text)
     if lines.len() < 13u64 { return Option.None }
     let head = dscan_tabs(lines[0].clone())
-    if head.len() < 3u64 || head[0].clone() != "BLEEKDSCAN1" { return Option.None }
+    if head.len() < 3u64 || head[0].clone() != "BLEEPDSCAN1" { return Option.None }
     let tier = dscan_parse_u64(head[1].clone())
     if tier > 255u64 { return Option.None }
     let app = AppEntry {
@@ -385,7 +385,7 @@ pub fn confidence_from_code(c: u64) -> Confidence {
 /// count), then escaped error lines, then one TSV finding per line
 /// (name, kind code, path, evidence, risk code, confidence code).
 pub fn encode_dscan_result(findings: Vec<Finding>, elapsed_ms: u64, surfaces: u64, errors: Vec<str>) -> str {
-    let out = "BLEEKDSCAN1\t${findings.len()}\t$elapsed_ms\t$surfaces\t${errors.len()}\n"
+    let out = "BLEEPDSCAN1\t${findings.len()}\t$elapsed_ms\t$surfaces\t${errors.len()}\n"
     for e in errors { out = "${out}${dscan_escape(e)}\n" }
     for f in findings {
         out = "${out}${dscan_escape(f.name)}\t${finding_kind_code(f.kind)}\t${dscan_escape(f.path)}\t${dscan_escape(f.evidence)}\t${risk_code(f.risk)}\t${confidence_code(f.confidence)}\n"
@@ -397,7 +397,7 @@ pub fn parse_dscan_result(text: str) -> Option<DepthScanResult> {
     let lines = dscan_lines(text)
     if lines.len() == 0u64 { return Option.None }
     let head = dscan_tabs(lines[0].clone())
-    if head.len() < 5u64 || head[0].clone() != "BLEEKDSCAN1" { return Option.None }
+    if head.len() < 5u64 || head[0].clone() != "BLEEPDSCAN1" { return Option.None }
     let count = dscan_parse_u64(head[1].clone())
     let elapsed_ms = dscan_parse_u64(head[2].clone())
     let surfaces = dscan_parse_u64(head[3].clone())
@@ -1469,7 +1469,7 @@ fn depth_top_bar(mut v: ui.View<UiMsg>, s: AppState) {
     let sep = v.style(ui.Style { bg: .Some(LINE), ..ui.Style.plain() })
     v.row("d-topbar", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 0.0, align: .Center, style: bar }) { mut v =>
         v.row("d-topbar-main", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            app_icon(mut v, "d-bleek-ico", "bleek", 18.0, s.depth_brand)
+            app_icon(mut v, "d-bleep-ico", "bleep", 18.0, s.depth_brand)
             let bst = v.style(ui.Style {
                 color: .Some(CREAM),
                 font: ui.Font.sized(14.0, s.display_face),
@@ -1633,7 +1633,7 @@ test "dscan request roundtrips app tier and removal flag" {
     assert r.app.size_bytes == 1048576u64 && r.app.install_date == "2026-01-15"
     assert r.app.system_component && !r.app.msi
     assert parse_dscan_request("").is_none()
-    assert parse_dscan_request("BLEEKDSCAN1\t1\n").is_none()
+    assert parse_dscan_request("BLEEPDSCAN1\t1\n").is_none()
 }
 
 test "dscan result roundtrips findings errors and codes" {
@@ -1980,7 +1980,7 @@ test "self-trace rows are dropped at capture and never counted" {
     let s = tree_state_traced(true)
     let lines = tp_trace_lines()
     lines.push("2\t2\tHKCU\\${REG_KEY}\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\texact=${DISPLAY}")
-    lines.push("5\t2\tC:\\Program Files\\TablePlus.bleek-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tinstall-dir")
+    lines.push("5\t2\tC:\\Program Files\\TablePlus.bleep-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tinstall-dir")
     set_trace_from_report(mut s, std.text.join(lines, "\n"))
     // Dropped into state at capture: nothing left for the view to conceal.
     assert s.trace_lines.len() == 68u64
@@ -1993,7 +1993,7 @@ test "self-trace rows are dropped at capture and never counted" {
     assert trace_visible_count(s.trace_lines) == 68u64
     let i = 0u64
     while i < m.nodes.len() {
-        assert !m.nodes[i].path.lower().contains(".bleek-")
+        assert !m.nodes[i].path.lower().contains(".bleep-")
         assert !m.nodes[i].path.lower().contains("\\${REG_KEY}".lower())
         i = i + 1u64
     }

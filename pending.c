@@ -18,7 +18,7 @@
 #define BL_MAX_TASKS 200
 #define BL_MAX_DEPTH 3
 
-int bleek_pending_reboot(void) {
+int bleep_pending_reboot(void) {
     int mask = 0, opens = 0;
     HKEY key = NULL;
 
@@ -76,7 +76,7 @@ int bleek_pending_reboot(void) {
             DWORD len = 512;
             if (RegEnumValueW(key, i, name, &len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
             if (!_wcsnicmp(name, L"grpconv", 7) || !_wcsnicmp(name, L"ccleaner", 8) ||
-                !_wcsnicmp(name, BLEEK_DISPLAY_W, (int)wcslen(BLEEK_DISPLAY_W))) {
+                !_wcsnicmp(name, BLEEP_DISPLAY_W, (int)wcslen(BLEEP_DISPLAY_W))) {
                 mask |= BL_PENDING_RUNONCE;
                 break;
             }
@@ -174,7 +174,7 @@ static int bl_critical_service(const wchar_t *name) {
     return 0;
 }
 
-int bleek_services_for(const wchar_t *folder, int apply) {
+int bleep_services_for(const wchar_t *folder, int apply) {
     wchar_t norm[MAX_PATH];
     if (!bl_valid_folder(folder, norm, MAX_PATH)) return 0;
 
@@ -362,7 +362,7 @@ static void bl_tasks_walk(ITaskFolder *folder, int depth, const wchar_t *target,
     }
 }
 
-int bleek_tasks_for(const wchar_t *folder, int apply) {
+int bleep_tasks_for(const wchar_t *folder, int apply) {
     wchar_t norm[MAX_PATH];
     if (!bl_valid_folder(folder, norm, MAX_PATH)) return 0;
 

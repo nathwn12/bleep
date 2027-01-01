@@ -1,14 +1,14 @@
 {
-  "name": "Bleek",
+  "name": "Bleep",
   "tagline": "Uninstall desktop and Store apps, then review every leftover before anything is deleted.",
   "version": {
-    "file": "bleek.conf",
+    "file": "bleep.conf",
     "regex": "\"version\":\\s*\"([^\"]+)\""
   },
   "banner": {
-    "src": "assets/bleek-banner.png",
+    "src": "assets/bleep-banner.png",
     "width": 960,
-    "alt": "Bleek - clean-room Windows uninstaller"
+    "alt": "Bleep - clean-room Windows uninstaller"
   },
   "badges": [
     {

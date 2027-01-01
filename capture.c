@@ -1,9 +1,9 @@
 /* capture.c -- headless native About-panel PNG capture (native, UTF-16).
  *
  * Exported symbols (Blood ffi):
- *   int bleek_panel_capture(uint64_t owner, const wchar_t *title,
+ *   int bleep_panel_capture(uint64_t owner, const wchar_t *title,
  *                           const wchar_t *text, const wchar_t *out_png);
- *   int bleek_capture_window(uint64_t hwnd, const wchar_t *out_png);
+ *   int bleep_capture_window(uint64_t hwnd, const wchar_t *out_png);
  *
  * Both return 1 on success, 0 on failure. They never show a visible window,
  * never activate/focus/disable anything, and never run a modal message loop.
@@ -35,7 +35,7 @@
 #include <wchar.h>
 
 #include "identity.h"
-#define BLEEK_PANELS_DRAW_ONLY
+#define BLEEP_PANELS_DRAW_ONLY
 #include "panels.h"
 
 #ifndef PW_RENDERFULLCONTENT
@@ -302,7 +302,7 @@ static void cap_panel_manual_body(HWND w,const wchar_t *text,cap_surface *s) {
     DeleteObject(bold);
 }
 
-int bleek_panel_capture(uint64_t owner,const wchar_t *title,const wchar_t *text,const wchar_t *out_png) {
+int bleep_panel_capture(uint64_t owner,const wchar_t *title,const wchar_t *text,const wchar_t *out_png) {
     if (!title || !text || !out_png || !*out_png) return 0;
     HWND host = (HWND)(uintptr_t)owner;
     UINT dpi = (host && IsWindow(host)) ? GetDpiForWindow(host) : 0;
@@ -315,7 +315,7 @@ int bleek_panel_capture(uint64_t owner,const wchar_t *title,const wchar_t *text,
     wc.hInstance = hinst;
     wc.hCursor = LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
     wc.lpfnWndProc = cap_panel_proc;
-    wc.lpszClassName = BLEEK_DISPLAY_W L".CapturePanel";
+    wc.lpszClassName = BLEEP_DISPLAY_W L".CapturePanel";
     if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) {
         FreeLibrary(rich);
         return 0;
@@ -375,7 +375,7 @@ int bleek_panel_capture(uint64_t owner,const wchar_t *title,const wchar_t *text,
     return result;
 }
 
-int bleek_capture_window(uint64_t hwnd,const wchar_t *out_png) {
+int bleep_capture_window(uint64_t hwnd,const wchar_t *out_png) {
     HWND w = (HWND)(uintptr_t)hwnd;
     if (!w || !IsWindow(w) || !out_png || !*out_png) return 0;
     RECT r;

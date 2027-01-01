@@ -3,10 +3,10 @@ param([string]$Database)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    # Single source of truth: bleek.conf -> generated identity + package version.
+    # Single source of truth: bleep.conf -> generated identity + package version.
     & "$PSScriptRoot\sync-config.ps1"
     if ($LASTEXITCODE) { throw 'Identity sync failed' }
-    $c = Get-Content (Join-Path $PSScriptRoot 'bleek.conf') -Raw | ConvertFrom-Json
+    $c = Get-Content (Join-Path $PSScriptRoot 'bleep.conf') -Raw | ConvertFrom-Json
 
     # Ship combo chosen by --self-profile shootout (2026-12-28): opt 3 + lto
     # thin had the fastest internal ultra-fast scan median (25ms vs 27ms for

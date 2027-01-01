@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 /// JSON rule-pack schema: a top-level array of rule objects (also accepts an object with a `rules` array).
 /// Every entry requires all six fields:

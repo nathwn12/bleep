@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 pub struct CliOptions {
     pub mode: ScanMode,
@@ -30,7 +30,7 @@ pub fn valid_purge_tag(s: str) -> bool {
     s.len() == 38 && s.starts_with("{") && s.ends_with("}") && is_guid_like(s)
 }
 
-/// Human-readable result for bleek_purge return codes (1 ok, 0 not eligible, negative error).
+/// Human-readable result for bleep_purge return codes (1 ok, 0 not eligible, negative error).
 pub fn purge_report_line(tag: str, rc: i32, apply: i32) -> str {
     let detail = ""
     if rc == 1 {
@@ -64,7 +64,7 @@ pub fn valid_winget_id(s: str) -> bool {
     true
 }
 
-/// Human-readable result for bleek_winget_uninstall return codes.
+/// Human-readable result for bleep_winget_uninstall return codes.
 pub fn winget_report_line(id: str, rc: i32, apply: i32) -> str {
     if rc == 1 {
         if apply == 0 { "${id}: eligible (winget present)" } else { "${id}: winget uninstall finished" }
@@ -81,7 +81,7 @@ pub fn winget_report_line(id: str, rc: i32, apply: i32) -> str {
     }
 }
 
-/// Human-readable result for bleek_portable_remove return codes.
+/// Human-readable result for bleep_portable_remove return codes.
 pub fn portable_report_line(path: str, rc: i32, apply: i32) -> str {
     if rc == 1 {
         if apply == 0 { "${path}: eligible (would recycle folder)" } else { "${path}: recycled" }
@@ -94,7 +94,7 @@ pub fn portable_report_line(path: str, rc: i32, apply: i32) -> str {
     }
 }
 
-/// Human-readable result for bleek_undo_tag return codes.
+/// Human-readable result for bleep_undo_tag return codes.
 pub fn undo_report_line(tag: str, rc: i32, apply: i32) -> str {
     if rc == 1 {
         if apply == 0 { "${tag}: eligible (quarantine can be restored)" } else { "${tag}: restored" }
@@ -432,7 +432,7 @@ pub fn batch_apply_exit(ok: bool) -> u8 {
 }
 
 /// Message shown when the native Windows 10/11 x64 runtime guard fails.
-/// Derived from bleek.conf so no product identity literal is duplicated here.
+/// Derived from bleep.conf so no product identity literal is duplicated here.
 pub fn supported_os_message(ok: bool) -> str {
     if ok { "" } else { "${DISPLAY} requires ${SUPPORT}." }
 }
@@ -593,7 +593,7 @@ fn run_undo_cli(o: CliOptions) -> u8 needs { std.sys.Stdio, WinNativeSys } {
     2
 }
 
-/// Human-readable result for bleek_schedule_delete return codes.
+/// Human-readable result for bleep_schedule_delete return codes.
 pub fn schedule_delete_report_line(path: str, rc: i32, apply: i32) -> str {
     if rc == 1 {
         if apply == 0 { "${path}: eligible" } else { "${path}: scheduled for deletion on restart" }
@@ -679,7 +679,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         provide { std.sys.Host, WinRegSys, WinIconSys, WinNativeSys, std.tasks.PoolTasks } {
         let args = std.os.args()
         let os_ok = WinNativeSys.supported_os() != 0
-        if args.len() >= 3u64 && args[0] == "--bleek-depth-scan" {
+        if args.len() >= 3u64 && args[0] == "--bleep-depth-scan" {
             if !os_ok {
                 let _ = emit("${NAME}: ${supported_os_message(false)}\n")
                 return 1

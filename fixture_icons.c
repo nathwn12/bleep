@@ -90,7 +90,7 @@ static const struct fixture_icon fixture_icons[] = {
 };
 
 /* Materialize the 18 public brand ICOs under <dir>\fixture-icons\. */
-__declspec(dllexport) int bleek_fixture_icons(const wchar_t *dir) {
+__declspec(dllexport) int bleep_fixture_icons(const wchar_t *dir) {
     if (!dir || !*dir) return 0;
     wchar_t sub[MAX_PATH];
     if (swprintf_s(sub, MAX_PATH, L"%ls\\fixture-icons", dir) < 0) return 0;
@@ -110,7 +110,7 @@ __declspec(dllexport) int bleek_fixture_icons(const wchar_t *dir) {
 }
 
 /* Remove only the fixture-icons subdir we created (its 18 named files + empty dir). */
-__declspec(dllexport) int bleek_fixture_icons_cleanup(const wchar_t *dir) {
+__declspec(dllexport) int bleep_fixture_icons_cleanup(const wchar_t *dir) {
     if (!dir || !*dir) return 0;
     wchar_t sub[MAX_PATH];
     if (swprintf_s(sub, MAX_PATH, L"%ls\\fixture-icons", dir) < 0) return 0;

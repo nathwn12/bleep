@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 const REPORT_MAX_APP_ROWS: u64 = 30
 const REPORT_MAX_PREVIEW_PER_KIND: u64 = 3

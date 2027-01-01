@@ -234,17 +234,17 @@ static HWND panel_button(HWND w,int id,const wchar_t *label) {
         0,0,0,0,w,(HMENU)(INT_PTR)id,GetModuleHandleW(NULL),NULL);
 }
 
-/* Define BLEEK_PANELS_DRAW_ONLY to include only the shared state/layout/
+/* Define BLEEP_PANELS_DRAW_ONLY to include only the shared state/layout/
  * drawing helpers (used by capture.c) without redefining panel_run and the
- * exported bleek_panel / bleek_confirm / bleek_save_path symbols. */
-#ifndef BLEEK_PANELS_DRAW_ONLY
+ * exported bleep_panel / bleep_confirm / bleep_save_path symbols. */
+#ifndef BLEEP_PANELS_DRAW_ONLY
 static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int confirm,wchar_t *dest,uint32_t capacity) {
     if (owner && !(owner=GetAncestor(owner,GA_ROOT))) return dest ? -1 : 0;
     WNDCLASSW wc = {0};
     wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
     wc.lpfnWndProc = panel_proc;
-    wc.lpszClassName = BLEEK_DISPLAY_W L".DetailPanel";
+    wc.lpszClassName = BLEEP_DISPLAY_W L".DetailPanel";
     if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return dest ? -1 : 0;
     MONITORINFO mi = {0};
     mi.cbSize = sizeof(mi);
@@ -252,7 +252,7 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     RECT a = mi.rcWork, r = a;
     if (owner && !IsIconic(owner)) GetWindowRect(owner,&r);
     UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
-    BOOL about = !confirm && title && !wcscmp(title,L"About " BLEEK_DISPLAY_W);
+    BOOL about = !confirm && title && !wcscmp(title,L"About " BLEEP_DISPLAY_W);
     int width = min(a.right-a.left,MulDiv(about ? 476 : confirm==1 ? 480 : 732,dpi,96));
     int height = min(a.bottom-a.top,MulDiv(about ? 350 : confirm ? 260 : 522,dpi,96));
     int x = max(a.left,min(a.right-width,(r.left+r.right-width)/2));
@@ -260,7 +260,7 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     HMODULE rich = LoadLibraryExW(L"Msftedit.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!rich) return dest ? -1 : 0;
     panel_state p = {0};
-    p.title = title ? title : BLEEK_DISPLAY_W;
+    p.title = title ? title : BLEEP_DISPLAY_W;
     p.confirm = confirm;
     HWND w = CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,p.title,
         WS_POPUP|WS_CLIPCHILDREN,x,y,width,height,owner,NULL,wc.hInstance,&p);
@@ -349,11 +349,11 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     return result==1;
 }
 
-int bleek_panel(HWND owner,const wchar_t *title,const wchar_t *text) {
+int bleep_panel(HWND owner,const wchar_t *title,const wchar_t *text) {
     return panel_run(owner,title,text,0,NULL,0);
 }
 
-int bleek_confirm(HWND owner,const wchar_t *title,const wchar_t *text) {
+int bleep_confirm(HWND owner,const wchar_t *title,const wchar_t *text) {
     return panel_run(owner,title,text,1,NULL,0)==1;
 }
 
@@ -389,7 +389,7 @@ static int panel_destination(wchar_t *s) {
     return (attr & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_REPARSE_POINT)) ? -1 : 1;
 }
 
-int bleek_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
+int bleep_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
     HWND owner = (HWND)(uintptr_t)hwnd;
     if (!path || !capacity || capacity>INT_MAX || !wmemchr(path,0,capacity)) return -1;
     wchar_t docs[MAX_PATH];
@@ -397,7 +397,7 @@ int bleek_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
     const wchar_t *name = wcsrchr(path,L'\\');
     name = name ? name+1 : path;
     if (!docs[0]) return -1;
-    if (!*name) name=BLEEK_DISPLAY_W L".json";
+    if (!*name) name=BLEEP_DISPLAY_W L".json";
     if (wcslen(docs)+wcslen(name)+2>capacity) return -1;
     wchar_t *dest = HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,capacity*sizeof(wchar_t));
     if (!dest) return -1;
@@ -424,4 +424,4 @@ int bleek_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
     HeapFree(GetProcessHeap(),0,dest);
     return result;
 }
-#endif /* BLEEK_PANELS_DRAW_ONLY */
+#endif /* BLEEP_PANELS_DRAW_ONLY */

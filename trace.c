@@ -19,13 +19,13 @@
 #include "identity.h"
 
 /*
- * Win32 footprint tracer + guarded cleaner for bleek.
+ * Win32 footprint tracer + guarded cleaner for bleep.
  *
- *   int bleek_trace_report(const wchar_t *name, const wchar_t *publisher,
+ *   int bleep_trace_report(const wchar_t *name, const wchar_t *publisher,
  *                          const wchar_t *install_dir, const wchar_t *src,
  *                          wchar_t *out, DWORD cap_chars);
- *   int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply);
- *   int bleek_clean_findings(const wchar_t *report, const wchar_t *tag, int apply);
+ *   int bleep_clean_trace(const wchar_t *report, const wchar_t *tag, int apply);
+ *   int bleep_clean_findings(const wchar_t *report, const wchar_t *tag, int apply);
  *
  * Report lines: "KIND\tCONF\tPATH\tDETAIL\n"
  *   KIND: 1=shortcut, 2=registry, 3=service, 4=task, 5=folder, 6=file, 7=apppath
@@ -88,7 +88,7 @@ static int valid_app_name(const wchar_t *name) {
     for (size_t i = 0; i < n; i++) if (name[i] < 0x20) return 0;
     if (!_wcsicmp(name, L"Windows") || !_wcsicmp(name, L"Windows NT") ||
         !_wcsicmp(name, L"Microsoft") || !_wcsicmp(name, L"CLSID") ||
-        !_wcsicmp(name, L"Common Files") || !_wcsicmp(name, BLEEK_DISPLAY_W)) return 0;
+        !_wcsicmp(name, L"Common Files") || !_wcsicmp(name, BLEEP_DISPLAY_W)) return 0;
     return 1;
 }
 
@@ -1176,7 +1176,7 @@ static void scan_folders_files(TraceList *list, const wchar_t *name,
                                const wchar_t *install_dir, int shared) {
     /* Shared/suite roots: another registration owns this folder too, so
        neither the folder nor the files under it are this app's alone
-       (shared computed once in bleek_trace_report, all surfaces). A
+       (shared computed once in bleep_trace_report, all surfaces). A
        generic install leaf (Programs, Cache, ...) is a shared parent,
        never one app's folder. */
     const wchar_t *ileaf = wcsrchr(install_dir, L'\\');
@@ -1292,7 +1292,7 @@ static void scan_folders_files(TraceList *list, const wchar_t *name,
 /* Localized/redirection-aware desktop folders via the shell folder API
    (never a hardcoded "Desktop" leaf or drive). which: 0 = current user
    desktop, 1 = common (public) desktop. Returns 1 on success. */
-int bleek_desktop_dir(int which, wchar_t *out, DWORD cap_chars) {
+int bleep_desktop_dir(int which, wchar_t *out, DWORD cap_chars) {
     if (!out || cap_chars < 2) return 0;
     out[0] = 0;
     int csidl = which == 1 ? CSIDL_COMMON_DESKTOPDIRECTORY : CSIDL_DESKTOPDIRECTORY;
@@ -1301,10 +1301,10 @@ int bleek_desktop_dir(int which, wchar_t *out, DWORD cap_chars) {
     return 1;
 }
 
-/* True when a registry path sits under \Software\Bleek\ (either hive label):
-   bleek's own recovery data must never be reported as another app's footprint. */
-static int path_under_bleek_software(const wchar_t *p) {
-    static const wchar_t needle[] = L"\\" BLEEK_REG_KEY_W;
+/* True when a registry path sits under \Software\Bleep\ (either hive label):
+   bleep's own recovery data must never be reported as another app's footprint. */
+static int path_under_bleep_software(const wchar_t *p) {
+    static const wchar_t needle[] = L"\\" BLEEP_REG_KEY_W;
     const size_t nl = sizeof needle / sizeof *needle - 1;
     if (!p) return 0;
     for (const wchar_t *s = p; *s; s++)
@@ -1312,12 +1312,12 @@ static int path_under_bleek_software(const wchar_t *p) {
     return 0;
 }
 
-/* True when a filesystem path sits under \Bleek\Cache\ (the declared
-   inventory cache): the cache is bleek's own managed data and must never
+/* True when a filesystem path sits under \Bleep\Cache\ (the declared
+   inventory cache): the cache is bleep's own managed data and must never
    be reported or cleaned as an app footprint (defense in depth beside the
    Blood-layer self-filter). */
-static int path_under_bleek_cache(const wchar_t *p) {
-    static const wchar_t needle[] = L"\\" BLEEK_DISPLAY_W L"\\Cache";
+static int path_under_bleep_cache(const wchar_t *p) {
+    static const wchar_t needle[] = L"\\" BLEEP_DISPLAY_W L"\\Cache";
     const size_t nl = sizeof needle / sizeof *needle - 1;
     if (!p) return 0;
     for (const wchar_t *s = p; *s; s++)
@@ -1327,7 +1327,7 @@ static int path_under_bleek_cache(const wchar_t *p) {
 
 /* ---------- trace report ---------- */
 
-int bleek_trace_report(const wchar_t *name, const wchar_t *publisher,
+int bleep_trace_report(const wchar_t *name, const wchar_t *publisher,
                        const wchar_t *install_dir, const wchar_t *src,
                        wchar_t *out, DWORD cap_chars) {
     wchar_t install[TRACE_MAX_PATH], source[TRACE_MAX_PATH];
@@ -1363,12 +1363,12 @@ int bleek_trace_report(const wchar_t *name, const wchar_t *publisher,
     DWORD last_start = 0;
     for (int i = 0; i < list->count && written < limit; i++) {
         TraceItem *it = &list->items[i];
-        /* Self-filter: bleek's own \Software\Bleek registry data is never
-           another app's leftover (the Bleek-name exception is unreachable
-           today because valid_app_name rejects "Bleek" above). */
-        if (it->kind == TRACE_REGISTRY && _wcsicmp(name, BLEEK_DISPLAY_W) &&
-            path_under_bleek_software(it->path)) continue;
-        if (path_under_bleek_cache(it->path)) continue;
+        /* Self-filter: bleep's own \Software\Bleep registry data is never
+           another app's leftover (the Bleep-name exception is unreachable
+           today because valid_app_name rejects "Bleep" above). */
+        if (it->kind == TRACE_REGISTRY && _wcsicmp(name, BLEEP_DISPLAY_W) &&
+            path_under_bleep_software(it->path)) continue;
+        if (path_under_bleep_cache(it->path)) continue;
         DWORD start = tb.len;
         tb_num(&tb, it->kind); tb_add(&tb, L"\t");
         tb_num(&tb, it->conf); tb_add(&tb, L"\t");
@@ -1449,7 +1449,7 @@ static int reg_guard_ok(int kind, const wchar_t *path, const wchar_t *detail,
     value[0] = 0;
     int n = comp_count(sk);
     if (n > 12) return 0;
-    if (!_wcsicmp(sk, BLEEK_REG_KEY_W) || !_wcsnicmp(sk, BLEEK_REG_PREFIX_W, (int)(sizeof(BLEEK_REG_PREFIX_W)/sizeof(wchar_t)-1))) return 0;
+    if (!_wcsicmp(sk, BLEEP_REG_KEY_W) || !_wcsnicmp(sk, BLEEP_REG_PREFIX_W, (int)(sizeof(BLEEP_REG_PREFIX_W)/sizeof(wchar_t)-1))) return 0;
     if (!_wcsnicmp(sk, L"SOFTWARE\\Windows NT", 19)) return 0;
     if (!_wcsnicmp(sk, L"SOFTWARE\\Classes\\CLSID", 22)) return 0;
 
@@ -1459,10 +1459,10 @@ static int reg_guard_ok(int kind, const wchar_t *path, const wchar_t *detail,
     if (kind == TRACE_REGISTRY || kind == TRACE_APPPATH) {
         if (wcsstr(detail, L"exact=") || wcsstr(detail, L"stem=")) {
             int safe_mid = !comp_eq(sk, 2, L"Microsoft") && !comp_eq(sk, 2, L"Windows NT") &&
-                           !comp_eq(sk, 2, L"Classes") && !comp_eq(sk, 2, BLEEK_DISPLAY_W);
+                           !comp_eq(sk, 2, L"Classes") && !comp_eq(sk, 2, BLEEP_DISPLAY_W);
             if (n == 2 && comp_eq(sk, 0, L"SOFTWARE") &&
                 !comp_eq(sk, 1, L"Microsoft") && !comp_eq(sk, 1, L"Windows NT") &&
-                !comp_eq(sk, 1, L"Classes") && !comp_eq(sk, 1, BLEEK_DISPLAY_W)) return 1;
+                !comp_eq(sk, 1, L"Classes") && !comp_eq(sk, 1, BLEEP_DISPLAY_W)) return 1;
             if (n == 3 && comp_eq(sk, 0, L"SOFTWARE") &&
                 (comp_eq(sk, 1, L"Classes") || comp_eq(sk, 1, L"WOW6432Node")) &&
                 !comp_eq(sk, 2, L"CLSID")) return 1;
@@ -1682,14 +1682,14 @@ static int delete_reg_tree(HKEY hive, const wchar_t *subkey, int depth) {
     return ok;
 }
 
-/* The shared fallback tag (and its per-chunk variants bleek-clean-c<N>) is
-   reused by every GUI/batch clean and can never be purged (bleek_purge
+/* The shared fallback tag (and its per-chunk variants bleep-clean-c<N>) is
+   reused by every GUI/batch clean and can never be purged (bleep_purge
    requires a GUID tag), so its manifests must not accumulate: wipe stale
    contents at create and delete the whole tag root on full success. GUID
    tags keep their manifests (purge/restore stays possible). */
-static int is_bleek_clean_tag(const wchar_t *tag) {
-    return tag && (!_wcsicmp(tag, L"bleek-clean") ||
-                   !_wcsnicmp(tag, L"bleek-clean-c", 13));
+static int is_bleep_clean_tag(const wchar_t *tag) {
+    return tag && (!_wcsicmp(tag, L"bleep-clean") ||
+                   !_wcsnicmp(tag, L"bleep-clean-c", 13));
 }
 
 static void wipe_manifest_contents(HKEY hive, HKEY manifest, const wchar_t *mpath) {
@@ -1727,11 +1727,11 @@ static void wipe_manifest_contents(HKEY hive, HKEY manifest, const wchar_t *mpat
 }
 
 /* Empty-parent sweep (Law 9 creation policy): after a tag root is deleted,
-   remove Software\Bleek\Recovery and Software\Bleek when they hold nothing
+   remove Software\Bleep\Recovery and Software\Bleep when they hold nothing
    (no subkeys, no values). A non-empty parent (quarantine record,
    RestartChecks, a sibling manifest) makes this a safe no-op. */
-static void sweep_empty_bleek_parents(HKEY hive) {
-    const wchar_t *parents[2] = { BLEEK_RECOVERY_KEY_W, BLEEK_REG_KEY_W };
+static void sweep_empty_bleep_parents(HKEY hive) {
+    const wchar_t *parents[2] = { BLEEP_RECOVERY_KEY_W, BLEEP_REG_KEY_W };
     for (int i = 0; i < 2; i++) {
         HKEY key;
         if (RegOpenKeyExW(hive, parents[i], 0, KEY_READ | KEY_WOW64_64KEY, &key))
@@ -1745,18 +1745,18 @@ static void sweep_empty_bleek_parents(HKEY hive) {
     }
 }
 
-/* After both manifest handles are closed: on full success of a bleek-clean
+/* After both manifest handles are closed: on full success of a bleep-clean
    family clean, delete the manifest tree and the tag root (when the sibling
    manifest is absent). Partial failures keep the manifest for harvest.
    Success is failed==0 (counted explicitly by the caller), NOT
    removed==count: already-gone items count as removed but may never have
    existed in the pre-check count, and a failed item can coincide with a
    gone one to fake removed==count while a failure stands. */
-static void finish_bleekclean_manifest(HKEY mhive, const wchar_t *root,
+static void finish_bleepclean_manifest(HKEY mhive, const wchar_t *root,
                                        const wchar_t *mpath, const wchar_t *tag,
                                        const wchar_t *sibling_leaf,
                                        int failed, int count) {
-    if (!is_bleek_clean_tag(tag) || count <= 0 || failed != 0) return;
+    if (!is_bleep_clean_tag(tag) || count <= 0 || failed != 0) return;
     if (!delete_reg_tree(mhive, mpath, 0)) return;
     wchar_t sibling[280];
     swprintf(sibling, 280, L"%ls\\%ls", root, sibling_leaf);
@@ -1766,10 +1766,10 @@ static void finish_bleekclean_manifest(HKEY mhive, const wchar_t *root,
     } else {
         RegDeleteKeyExW(mhive, root, KEY_WOW64_64KEY, 0);
     }
-    sweep_empty_bleek_parents(mhive);
+    sweep_empty_bleep_parents(mhive);
 }
 
-int bleek_new_guid_tag(wchar_t *out, DWORD cap) {
+int bleep_new_guid_tag(wchar_t *out, DWORD cap) {
     if (!out || cap < 40) return 0;
     GUID id;
     if (FAILED(CoCreateGuid(&id))) return 0;
@@ -1815,28 +1815,28 @@ static int recycle_one(const wchar_t *path) {
    happy path. Hand-declared from the documented RM_PROCESS_INFO layout
    (RM_UNIQUE_PROCESS, strAppName[256], strServiceShortName[64], app type,
    status, session id, restartable). Rm is used purely as a locker oracle;
-   termination stays bleek's own audited TerminateProcess below. */
+   termination stays bleep's own audited TerminateProcess below. */
 typedef struct {
     DWORD dwProcessId;
     FILETIME ProcessStartTime;
-} RM_UNIQUE_PROCESS_BLEEK;
+} RM_UNIQUE_PROCESS_BLEEP;
 
 typedef struct {
-    RM_UNIQUE_PROCESS_BLEEK Process;
+    RM_UNIQUE_PROCESS_BLEEP Process;
     WCHAR strAppName[256];
     WCHAR strServiceShortName[64];
     DWORD ApplicationType;
     ULONG AppStatus;
     DWORD TSSessionId;
     BOOL bRestartable;
-} RM_PROCESS_INFO_BLEEK;
+} RM_PROCESS_INFO_BLEEP;
 
 typedef DWORD (WINAPI *PFN_RmStartSession)(DWORD *, DWORD, WCHAR *);
 typedef DWORD (WINAPI *PFN_RmRegisterResources)(DWORD, UINT, const wchar_t **,
                                                 UINT, DWORD *, UINT,
                                                 const wchar_t **);
 typedef DWORD (WINAPI *PFN_RmGetList)(DWORD, UINT *, UINT *,
-                                      RM_PROCESS_INFO_BLEEK *, DWORD *);
+                                      RM_PROCESS_INFO_BLEEP *, DWORD *);
 typedef DWORD (WINAPI *PFN_RmEndSession)(DWORD);
 
 static PFN_RmStartSession pfn_RmStartSession;
@@ -1877,7 +1877,7 @@ static const wchar_t *path_basename(const wchar_t *p) {
 static int locker_denied(const wchar_t *image) {
     static const wchar_t *const denied[] = {
         L"smss.exe", L"csrss.exe", L"wininit.exe", L"winlogon.exe",
-        L"services.exe", L"lsass.exe", L"svchost.exe", BLEEK_GUI_EXE_W
+        L"services.exe", L"lsass.exe", L"svchost.exe", BLEEP_GUI_EXE_W
     };
     const wchar_t *base = path_basename(image);
     if (!base) return 1;
@@ -1914,7 +1914,7 @@ static int rm_kill_lockers(const wchar_t *file, const wchar_t *clean_root) {
         DWORD reasons = 0;
         DWORD rc = pfn_RmGetList(sess, &needed, &count, NULL, &reasons);
         if (rc == ERROR_MORE_DATA && needed > 0 && needed <= 256) {
-            RM_PROCESS_INFO_BLEEK *list = calloc(needed, sizeof *list);
+            RM_PROCESS_INFO_BLEEP *list = calloc(needed, sizeof *list);
             if (list) {
                 count = needed;
                 if (pfn_RmGetList(sess, &needed, &count, list, &reasons) ==
@@ -1964,7 +1964,7 @@ static int rm_kill_lockers(const wchar_t *file, const wchar_t *clean_root) {
    clean may use. It re-checks ownership/protection itself, records first,
    and maps its own failures; trace clean never writes the boot queue
    directly. */
-extern int bleek_schedule_delete(const wchar_t *path, int apply);
+extern int bleep_schedule_delete(const wchar_t *path, int apply);
 
 #define CONTENTS_MAX_DIRS 256
 #define CONTENTS_MAX_FILES 4096
@@ -2126,7 +2126,7 @@ static int clean_folder_contents(const wchar_t *root) {
     {
         DWORD gle = GetLastError();
         if (GetFileAttributesW(root) == INVALID_FILE_ATTRIBUTES) return 0;
-        (void)bleek_schedule_delete(root, 1);
+        (void)bleep_schedule_delete(root, 1);
         return (int)gle;
     }
 }
@@ -2161,7 +2161,7 @@ static int clean_path_item(int kind, const wchar_t *detail, const wchar_t *path)
         return clean_vendor_folder(path);
     /* Shared install folder: claimed by another registration. Refuse
        outright — never the whole-tree recycle either (mirrors the
-       bleek_schedule_delete shared gate in cleanup.c). */
+       bleep_schedule_delete shared gate in cleanup.c). */
     if (kind == TRACE_FOLDER && detail &&
         StrStrIW(detail, L"shared with another registration"))
         return ERROR_ACCESS_DENIED;
@@ -2305,13 +2305,13 @@ static HKEY recovery_hive_for_tag(const wchar_t *tag) {
     if (!guid_tag(tag)) return HKEY_CURRENT_USER;
     const HKEY hives[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
     wchar_t root[256];
-    swprintf(root, 256, BLEEK_RECOVERY_KEY_W L"\\%ls", tag);
+    swprintf(root, 256, BLEEP_RECOVERY_KEY_W L"\\%ls", tag);
     for (int i = 0; i < 2; i++) {
         HKEY key;
         if (!RegOpenKeyExW(hives[i], root, 0, KEY_READ, &key)) {
             DWORD cb = 0;
-            int has = !RegQueryValueExW(key, L"BleekOriginalSource", NULL, NULL, NULL, &cb) &&
-                      !RegQueryValueExW(key, L"BleekQuarantinePath", NULL, NULL, NULL, &cb);
+            int has = !RegQueryValueExW(key, L"BleepOriginalSource", NULL, NULL, NULL, &cb) &&
+                      !RegQueryValueExW(key, L"BleepQuarantinePath", NULL, NULL, NULL, &cb);
             RegCloseKey(key);
             if (has) return hives[i];
         }
@@ -2325,7 +2325,7 @@ static HKEY recovery_hive_for_tag(const wchar_t *tag) {
 static void clear_report_value(const wchar_t *tag, const wchar_t *vname) {
     HKEY mhive = recovery_hive_for_tag(tag);
     wchar_t root[256];
-    swprintf(root, 256, BLEEK_RECOVERY_KEY_W L"\\%ls", tag);
+    swprintf(root, 256, BLEEP_RECOVERY_KEY_W L"\\%ls", tag);
     HKEY rootkey;
     if (!RegOpenKeyExW(mhive, root, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &rootkey)) {
         RegDeleteValueW(rootkey, vname);
@@ -2334,34 +2334,34 @@ static void clear_report_value(const wchar_t *tag, const wchar_t *vname) {
 }
 
 /* Count==0 apply path: no manifest is written, so the report value is
-   cleared (existing) and, for the bleek-clean family only, the whole
+   cleared (existing) and, for the bleep-clean family only, the whole
    stale tag root from a prior partial run is deleted (Law 9: nothing
-   under Recovery\bleek-clean* may persist between operations). GUID
+   under Recovery\bleep-clean* may persist between operations). GUID
    tags keep their root: it is the quarantine purge/restore record. */
 static void clear_stale_count0(const wchar_t *tag, const wchar_t *vname) {
     clear_report_value(tag, vname);
-    if (!is_bleek_clean_tag(tag)) return;
+    if (!is_bleep_clean_tag(tag)) return;
     HKEY mhive = recovery_hive_for_tag(tag);
     wchar_t root[256];
-    swprintf(root, 256, BLEEK_RECOVERY_KEY_W L"\\%ls", tag);
+    swprintf(root, 256, BLEEP_RECOVERY_KEY_W L"\\%ls", tag);
     delete_reg_tree(mhive, root, 0);
-    sweep_empty_bleek_parents(mhive);
+    sweep_empty_bleep_parents(mhive);
 }
 
-/* Delete one manifest tag root (per-chunk GUID tags and the bleek-clean
+/* Delete one manifest tag root (per-chunk GUID tags and the bleep-clean
    ephemeral batch tag) at operation end: success, failure, and cancel
-   paths alike (Law 9). Refuses quarantine tags (BleekQuarantinePath
+   paths alike (Law 9). Refuses quarantine tags (BleepQuarantinePath
    present) so purge/restore records can never be deleted by accident.
    Returns 1 when the root is gone afterwards. */
-int bleek_delete_recovery_tag(const wchar_t *tag) {
+int bleep_delete_recovery_tag(const wchar_t *tag) {
     if (!valid_tag(tag)) return 0;
     HKEY mhive = recovery_hive_for_tag(tag);
     wchar_t root[256];
-    swprintf(root, 256, BLEEK_RECOVERY_KEY_W L"\\%ls", tag);
+    swprintf(root, 256, BLEEP_RECOVERY_KEY_W L"\\%ls", tag);
     HKEY probe;
     if (!RegOpenKeyExW(mhive, root, 0, KEY_READ | KEY_WOW64_64KEY, &probe)) {
         DWORD cb = 0;
-        int quarantine = !RegQueryValueExW(probe, L"BleekQuarantinePath", NULL, NULL, NULL, &cb);
+        int quarantine = !RegQueryValueExW(probe, L"BleepQuarantinePath", NULL, NULL, NULL, &cb);
         RegCloseKey(probe);
         if (quarantine) return 0;
     }
@@ -2372,8 +2372,8 @@ int bleek_delete_recovery_tag(const wchar_t *tag) {
         return 0;
     }
     if (GetLastError() != ERROR_FILE_NOT_FOUND) return 0;
-    sweep_empty_bleek_parents(mhive);
-    sweep_empty_bleek_parents(mhive == HKEY_CURRENT_USER ? HKEY_LOCAL_MACHINE
+    sweep_empty_bleep_parents(mhive);
+    sweep_empty_bleep_parents(mhive == HKEY_CURRENT_USER ? HKEY_LOCAL_MACHINE
                                                          : HKEY_CURRENT_USER);
     return 1;
 }
@@ -2518,7 +2518,7 @@ static int finding_reg_target(int kind, const wchar_t *path, FindingReg *t) {
         t->is_value = 1;
         return 1;
     }
-    if (comp_eq(sk, b, BLEEK_DISPLAY_W) || comp_eq(sk, b, L"Windows NT") ||
+    if (comp_eq(sk, b, BLEEP_DISPLAY_W) || comp_eq(sk, b, L"Windows NT") ||
         comp_eq(sk, b, L"Policies") || comp_eq(sk, b, L"Windows") ||
         comp_eq(sk, b, L"WOW6432Node")) return 0;
     if (comp_eq(sk, b, L"Classes")) {
@@ -2597,9 +2597,9 @@ static int finding_reg_backup(const FindingReg *t, HKEY manifest, const wchar_t 
         LONG qrc = ERROR_NOT_ENOUGH_MEMORY;
         if (data) qrc = RegQueryValueExW(src, t->value, NULL, &type, data, &cb);
         if (qrc == ERROR_SUCCESS) {
-            backed = set_sz(bk, L"BleekValueName", t->value) &&
-                     set_dword(bk, L"BleekValueType", type) &&
-                     !RegSetValueExW(bk, L"BleekValueData", 0, type, data, cb);
+            backed = set_sz(bk, L"BleepValueName", t->value) &&
+                     set_dword(bk, L"BleepValueType", type) &&
+                     !RegSetValueExW(bk, L"BleepValueData", 0, type, data, cb);
             if (!backed) *err = ERROR_WRITE_FAULT;
         } else if (qrc == ERROR_FILE_NOT_FOUND) absent = 1;
         else *err = qrc;
@@ -2685,7 +2685,7 @@ static int parse_finding_line(const wchar_t *line, TraceItem *it) {
     return 1;
 }
 
-int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
+int bleep_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
     if (!report || !valid_tag(tag) || (apply != 0 && apply != 1)) return -1;
     TraceItem *items = calloc(TRACE_MAX_ITEMS, sizeof(TraceItem));
     if (!items) { if (apply == 1) clear_report_value(tag, L"TraceReport"); return -3; }
@@ -2770,7 +2770,7 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
     /* Recovery manifest in the same hive as the recovery key (HKCU or HKLM). */
     HKEY mhive = recovery_hive_for_tag(tag);
     wchar_t root[256], tracekey[280];
-    swprintf(root, 256, BLEEK_RECOVERY_KEY_W L"\\%ls", tag);
+    swprintf(root, 256, BLEEP_RECOVERY_KEY_W L"\\%ls", tag);
     swprintf(tracekey, 280, L"%ls\\Trace", root);
     HKEY manifest;
     DWORD disp = 0;
@@ -2781,12 +2781,12 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
            sibling manifest still lives under the tag root. */
         delete_reg_tree(mhive, tracekey, 0);
         RegDeleteKeyExW(mhive, root, KEY_WOW64_64KEY, 0);
-        sweep_empty_bleek_parents(mhive);
+        sweep_empty_bleep_parents(mhive);
         free(items);
         if (com) CoUninitialize();
         return -2;
     }
-    /* A reopened manifest (shared bleek-clean tag, reused GUID tag) must not
+    /* A reopened manifest (shared bleep-clean tag, reused GUID tag) must not
        keep stale PathNNNN values or %04d backup subkeys from earlier runs. */
     wipe_manifest_contents(mhive, manifest, tracekey);
     HKEY rootkey;
@@ -2794,12 +2794,12 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
         RegCloseKey(manifest);
         delete_reg_tree(mhive, tracekey, 0);
         RegDeleteKeyExW(mhive, root, KEY_WOW64_64KEY, 0);
-        sweep_empty_bleek_parents(mhive);
+        sweep_empty_bleep_parents(mhive);
         free(items);
         if (com) CoUninitialize();
         return -2;
     }
-    set_sz(rootkey, L"BleekTraceTag", tag);
+    set_sz(rootkey, L"BleepTraceTag", tag);
     set_dword(rootkey, L"Count", (DWORD)count);
     /* No stale report may survive into this run (summary alloc failure
        below must read as "no manifest", never as the previous run's). */
@@ -2847,9 +2847,9 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
                             LONG qrc = ERROR_NOT_ENOUGH_MEMORY;
                             if (data) qrc = RegQueryValueExW(src, value, NULL, &type, data, &cb);
                             if (qrc == ERROR_SUCCESS) {
-                                backed = set_sz(bk, L"BleekValueName", value) &&
-                                         set_dword(bk, L"BleekValueType", type) &&
-                                         !RegSetValueExW(bk, L"BleekValueData", 0, type, data, cb);
+                                backed = set_sz(bk, L"BleepValueName", value) &&
+                                         set_dword(bk, L"BleepValueType", type) &&
+                                         !RegSetValueExW(bk, L"BleepValueData", 0, type, data, cb);
                             } else if (qrc == ERROR_FILE_NOT_FOUND) absent = 1;
                             else ec = (int)qrc;
                             free(data);
@@ -2898,7 +2898,7 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
             } else if (GetFileAttributesW(it->path) == INVALID_FILE_ATTRIBUTES) {
                 gone = 1; ec = 0;
             } else {
-                /* Mirror bleek_clean_findings: re-verify the item (type +
+                /* Mirror bleep_clean_findings: re-verify the item (type +
                    final path, no reparse) and re-guard on the final path
                    before cleaning anything. */
                 wchar_t final[TRACE_MAX_PATH];
@@ -2946,7 +2946,7 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
     }
     RegCloseKey(rootkey);
     RegCloseKey(manifest);
-    finish_bleekclean_manifest(mhive, root, tracekey, tag, L"Findings", failed, count);
+    finish_bleepclean_manifest(mhive, root, tracekey, tag, L"Findings", failed, count);
     free(items);
     if (com) CoUninitialize();
     /* A missing summary would harvest as an empty (clean) manifest;
@@ -2959,8 +2959,8 @@ int bleek_clean_trace(const wchar_t *report, const wchar_t *tag, int apply) {
    where KIND is 1=shortcut, 2=registry, 3=service, 4=task, 5=folder, 6=file,
    7=apppath (or the matching FindingKind name). Returns the removed/eligible
    count, or negative on error (-1 invalid args, -2 manifest, -3 COM/memory).
-   Registry entries are backed up under Bleek\Recovery\<tag>\Findings first. */
-int bleek_clean_findings(const wchar_t *report, const wchar_t *tag, int apply) {
+   Registry entries are backed up under Bleep\Recovery\<tag>\Findings first. */
+int bleep_clean_findings(const wchar_t *report, const wchar_t *tag, int apply) {
     if (!report || !valid_tag(tag) || (apply != 0 && apply != 1)) return -1;
     TraceItem *items = calloc(TRACE_MAX_ITEMS, sizeof(TraceItem));
     if (!items) { if (apply == 1) clear_report_value(tag, L"FindingsReport"); return -3; }
@@ -3041,14 +3041,14 @@ int bleek_clean_findings(const wchar_t *report, const wchar_t *tag, int apply) {
     /* Recovery manifest in the same hive as the recovery key (HKCU or HKLM). */
     HKEY mhive = recovery_hive_for_tag(tag);
     wchar_t root[256], findkey[280];
-    swprintf(root, 256, BLEEK_RECOVERY_KEY_W L"\\%ls", tag);
+    swprintf(root, 256, BLEEP_RECOVERY_KEY_W L"\\%ls", tag);
     swprintf(findkey, 280, L"%ls\\Findings", root);
     HKEY manifest;
     DWORD disp = 0;
     if (RegCreateKeyExW(mhive, findkey, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &manifest, &disp)) {
         delete_reg_tree(mhive, findkey, 0);
         RegDeleteKeyExW(mhive, root, KEY_WOW64_64KEY, 0);
-        sweep_empty_bleek_parents(mhive);
+        sweep_empty_bleep_parents(mhive);
         free(items);
         if (com) CoUninitialize();
         return -2;
@@ -3059,19 +3059,19 @@ int bleek_clean_findings(const wchar_t *report, const wchar_t *tag, int apply) {
         RegCloseKey(manifest);
         delete_reg_tree(mhive, findkey, 0);
         RegDeleteKeyExW(mhive, root, KEY_WOW64_64KEY, 0);
-        sweep_empty_bleek_parents(mhive);
+        sweep_empty_bleep_parents(mhive);
         free(items);
         if (com) CoUninitialize();
         return -2;
     }
-    set_sz(rootkey, L"BleekFindingsTag", tag);
+    set_sz(rootkey, L"BleepFindingsTag", tag);
     set_dword(rootkey, L"FindingsCount", (DWORD)count);
     RegDeleteValueW(rootkey, L"FindingsReport");
 
     TextBuf summary = { NULL, 0, 0 };
     int removed = 0, failed = 0;
     /* Two passes: vendor-folder items run last, in reverse report order
-       for nested folders (see bleek_clean_trace). */
+       for nested folders (see bleep_clean_trace). */
     for (int pass = 0; pass < 2; pass++) {
     for (int ii = 0; ii < eligible; ii++) {
         int i = (pass == 1) ? (eligible - 1 - ii) : ii;
@@ -3158,7 +3158,7 @@ int bleek_clean_findings(const wchar_t *report, const wchar_t *tag, int apply) {
     }
     RegCloseKey(rootkey);
     RegCloseKey(manifest);
-    finish_bleekclean_manifest(mhive, root, findkey, tag, L"Trace", failed, count);
+    finish_bleepclean_manifest(mhive, root, findkey, tag, L"Trace", failed, count);
     free(items);
     if (com) CoUninitialize();
     /* A missing summary would harvest as an empty (clean) manifest;

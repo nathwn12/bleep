@@ -14,9 +14,9 @@
 #include "identity.h"
 
 // Quarantine directory suffix (on-disk contract, derived from config name).
-#define QUARANTINE_SUFFIX_FMT L"." BLEEK_NAME_W L"-%ls"
+#define QUARANTINE_SUFFIX_FMT L"." BLEEP_NAME_W L"-%ls"
 #define QUARANTINE_TAG_LEN 38
-#define QUARANTINE_SUFFIX_LEN (2 + (sizeof(BLEEK_NAME) - 1) + QUARANTINE_TAG_LEN)
+#define QUARANTINE_SUFFIX_LEN (2 + (sizeof(BLEEP_NAME) - 1) + QUARANTINE_TAG_LEN)
 
 static BOOL removed(const wchar_t *source, const wchar_t *code) {
     if (wcsncmp(source,L"MSI\\",4) == 0)
@@ -45,7 +45,7 @@ static BOOL restart_gone(const wchar_t *source,const wchar_t *code) {
 
 // Reconcile only. No commands, deletion instructions or autorun entries are persisted.
 typedef struct { GUID boot; wchar_t source[512],code[40]; } RestartCheck;
-static const wchar_t restart_key[]=BLEEK_RESTART_KEY_W;
+static const wchar_t restart_key[]=BLEEP_RESTART_KEY_W;
 static BOOL boot_id(GUID *id) {
     typedef LONG (WINAPI *Query)(ULONG,PVOID,ULONG,PULONG);
     Query query=(Query)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQuerySystemInformation");
@@ -56,7 +56,7 @@ static BOOL boot_id(GUID *id) {
 }
 
 // Delete a key only when it holds nothing (no subkeys, no values): an
-// emptied bleek-owned parent must not linger, but a key still carrying
+// emptied bleep-owned parent must not linger, but a key still carrying
 // records (other RestartChecks values, sibling recovery roots) is kept.
 static void delete_key_if_empty(HKEY hive,const wchar_t *subkey) {
     HKEY key;
@@ -67,14 +67,14 @@ static void delete_key_if_empty(HKEY hive,const wchar_t *subkey) {
     if (empty) RegDeleteKeyW(hive,subkey);
 }
 
-// Empty-parent sweep (Law 9 creation policy): remove Software\Bleek
+// Empty-parent sweep (Law 9 creation policy): remove Software\Bleep
 // parents left behind after the last record under them is gone.
-static void sweep_bleek_parents(HKEY hive) {
-    delete_key_if_empty(hive,BLEEK_RECOVERY_KEY_W);
-    delete_key_if_empty(hive,BLEEK_REG_KEY_W);
+static void sweep_bleep_parents(HKEY hive) {
+    delete_key_if_empty(hive,BLEEP_RECOVERY_KEY_W);
+    delete_key_if_empty(hive,BLEEP_REG_KEY_W);
 }
 
-int bleek_restart_record(const wchar_t *source,const wchar_t *code) {
+int bleep_restart_record(const wchar_t *source,const wchar_t *code) {
     RestartCheck check={0};
     if (!*source || wcslen(source)>=512 || wcslen(code)>=40 || !boot_id(&check.boot)) return 0;
     wcscpy_s(check.source,512,source);
@@ -106,12 +106,12 @@ static int reconcile_boot(GUID boot) {
     RegCloseKey(key);
     if (!remaining && !pending) {
         delete_key_if_empty(HKEY_CURRENT_USER,restart_key);
-        sweep_bleek_parents(HKEY_CURRENT_USER);
+        sweep_bleep_parents(HKEY_CURRENT_USER);
     }
     return remaining ? 3 : pending ? 1 : done ? 2 : 0;
 }
 
-int bleek_restart_status(void) {
+int bleep_restart_status(void) {
     GUID boot;
     return boot_id(&boot) ? reconcile_boot(boot) : -1;
 }
@@ -160,13 +160,13 @@ static BOOL cache_path(const wchar_t *name, const wchar_t *path, wchar_t *out, s
     return TRUE;
 }
 
-extern int bleek_confirm(HWND owner,const wchar_t *title,const wchar_t *text);
-extern int bleek_blockers(const wchar_t *folder,int apply);
-extern int bleek_restore_point(const wchar_t *description);
-extern int bleek_pref(const wchar_t *key,int value,int fallback);
+extern int bleep_confirm(HWND owner,const wchar_t *title,const wchar_t *text);
+extern int bleep_blockers(const wchar_t *folder,int apply);
+extern int bleep_restore_point(const wchar_t *description);
+extern int bleep_pref(const wchar_t *key,int value,int fallback);
 static BOOL recycle_quarantine(const wchar_t *path,BOOL permanent);
 
-int bleek_cache(uint64_t hwnd, const wchar_t *name, const wchar_t *path,
+int bleep_cache(uint64_t hwnd, const wchar_t *name, const wchar_t *path,
                 const wchar_t *source, const wchar_t *code, int apply) {
     wchar_t canonical[MAX_PATH] = {0};
     if (!removed(source,code) || !cache_path(name,path,canonical,MAX_PATH)) return 0;
@@ -175,7 +175,7 @@ int bleek_cache(uint64_t hwnd, const wchar_t *name, const wchar_t *path,
     if (!IsWindow(owner)) return 0;
     wchar_t msg[640];
     swprintf(msg,640,L"Move this cache folder and its contents to the Recycle Bin?\n\n%ls\n\nCheck the path before continuing.",canonical);
-    if (!bleek_confirm(owner,L"Review cache",msg)) return -1;
+    if (!bleep_confirm(owner,L"Review cache",msg)) return -1;
     if (!removed(source,code) || !cache_path(name,canonical,canonical,MAX_PATH)) return 0;
     HRESULT init = CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
     BOOL com_owned = init == S_OK;
@@ -317,20 +317,20 @@ static BOOL executable(const wchar_t *cmd, wchar_t *exe, const wchar_t **args) {
 // Auto-scale inputs (owner P0): logical processors and physical RAM are the
 // only machine facts the Blood layer derives worker counts, cache bounds and
 // work chunks from. No host constants live here or in the derivations.
-DWORD bleek_logical_processors(void) {
+DWORD bleep_logical_processors(void) {
     SYSTEM_INFO info;
     GetSystemInfo(&info);
     return info.dwNumberOfProcessors ? info.dwNumberOfProcessors : 1;
 }
 
-uint64_t bleek_total_phys_mb(void) {
+uint64_t bleep_total_phys_mb(void) {
     MEMORYSTATUSEX status;
     status.dwLength = sizeof status;
     if (!GlobalMemoryStatusEx(&status)) return 0;
     return (uint64_t)(status.ullTotalPhys / (1024ULL * 1024ULL));
 }
 
-int bleek_access(void) {
+int bleep_access(void) {
     DWORD enabled=0,size=sizeof enabled;
     LONG rc=RegGetValueW(HKEY_LOCAL_MACHINE,
         L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
@@ -390,7 +390,7 @@ static HANDLE standard_token(void) {
 static HANDLE vendor_process;
 static ULONGLONG vendor_spawn_tick;
 static volatile LONG bl_launch_cancel = 0;
-int bleek_vendor_state(int reset) {
+int bleep_vendor_state(int reset) {
     if (!vendor_process) return 0;
     if (!reset && WaitForSingleObject(vendor_process,0)==WAIT_TIMEOUT) return 1;
     DWORD code=0;
@@ -407,9 +407,9 @@ int bleek_vendor_state(int reset) {
     return reset ? 0 : (code==ERROR_SUCCESS_REBOOT_REQUIRED || code==ERROR_SUCCESS_REBOOT_INITIATED) ? 3 : 2;
 }
 
-// Bounded wait on the launched vendor uninstaller. Mirrors bleek_msi_result codes:
+// Bounded wait on the launched vendor uninstaller. Mirrors bleep_msi_result codes:
 // 0 = no process, 3 = still running, 1 = exited, 2 = reboot-required exit.
-int bleek_wait_vendor(DWORD ms) {
+int bleep_wait_vendor(DWORD ms) {
     if (!vendor_process) return 0;
     if (WaitForSingleObject(vendor_process,ms)==WAIT_TIMEOUT) return 3;
     DWORD code=0;
@@ -420,7 +420,7 @@ int bleek_wait_vendor(DWORD ms) {
     return code==ERROR_SUCCESS_REBOOT_REQUIRED || code==ERROR_SUCCESS_REBOOT_INITIATED ? 2 : 1;
 }
 
-void bleek_sleep(DWORD ms) {
+void bleep_sleep(DWORD ms) {
     Sleep(ms);
 }
 
@@ -627,13 +627,13 @@ static int launch_registered(HWND owner,const wchar_t *src,const wchar_t *name,c
        tracked (e.g. dialog closed mid-uninstall, handle kept): -999 tells
        the caller to retry once the prior vendor exits. Peek instead of
        probing the handle directly: during the 4s fast-stub grace
-       bleek_vendor_state(0) still reports the tracked process (a setup
+       bleep_vendor_state(0) still reports the tracked process (a setup
        stub exits in milliseconds while its child uninstaller works), so
        the grace window must not fall through and spawn a second vendor.
        vendor_process stays set through the grace; the peek clears it
        only once the grace has passed and the process has exited. */
-    if (bleek_vendor_state(0)==1 || vendor_process) return -999;
-    bleek_vendor_state(1);
+    if (bleep_vendor_state(0)==1 || vendor_process) return -999;
+    bleep_vendor_state(1);
     if (InterlockedCompareExchange(&bl_launch_cancel,0,0)) return -991;
     if (launch==3) {
         if (file!=INVALID_HANDLE_VALUE) CloseHandle(file);
@@ -661,20 +661,20 @@ static int launch_registered(HWND owner,const wchar_t *src,const wchar_t *name,c
     return 1;
 }
 
-int bleek_uninstall(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *cmd,int launch) {
+int bleep_uninstall(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *cmd,int launch) {
     HWND owner=IsWindow((HWND)(uintptr_t)hwnd) ? (HWND)(uintptr_t)hwnd : NULL;
     return launch_registered(owner,src,name,cmd,launch,FALSE,FALSE);
 }
 
-int bleek_uninstall_silent(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *cmd,int launch) {
+int bleep_uninstall_silent(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *cmd,int launch) {
     HWND owner=IsWindow((HWND)(uintptr_t)hwnd) ? (HWND)(uintptr_t)hwnd : NULL;
     return launch_registered(owner,src,name,cmd,launch,TRUE,FALSE);
 }
 
 // Explicit --silent batch: prefer QuietUninstallString, else the same
-// Inno/NSIS heuristic as bleek_uninstall_silent. Unknown vendors stay
+// Inno/NSIS heuristic as bleep_uninstall_silent. Unknown vendors stay
 // interactive (no silent switches are invented for them).
-int bleek_uninstall_quiet(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *cmd,int launch) {
+int bleep_uninstall_quiet(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *cmd,int launch) {
     HWND owner=IsWindow((HWND)(uintptr_t)hwnd) ? (HWND)(uintptr_t)hwnd : NULL;
     return launch_registered(owner,src,name,cmd,launch,TRUE,TRUE);
 }
@@ -682,14 +682,14 @@ int bleek_uninstall_quiet(uint64_t hwnd,const wchar_t *src,const wchar_t *name,c
 // Asynchronous standard-uninstaller launch on a worker thread (mirrors the
 // force/purge workers below): the optional restore point
 // (SRSetRestorePointW is seconds-slow) and the launch gates run off the UI
-// thread, and the GUI polls bleek_uninstall_status. Status 3 = still
+// thread, and the GUI polls bleep_uninstall_status. Status 3 = still
 // running (own worker); start returns -999 while a previous launch
 // worker is alive (Blood retries next tick, never polls busy). -991 =
-// cancelled before launch (bleek_uninstall_cancel). Any other status
-// value is the bleek_uninstall return code (never 3 by construction:
+// cancelled before launch (bleep_uninstall_cancel). Any other status
+// value is the bleep_uninstall return code (never 3 by construction:
 // launch_registered returns 1, 0, or a negative emit). The worker is
 // uninterruptible until it returns: closing the depth window stops
-// polling; bleek_uninstall_cancel (set on close/cancel) aborts the
+// polling; bleep_uninstall_cancel (set on close/cancel) aborts the
 // launch if it has not spawned yet.
 typedef struct {
     uint64_t hwnd;
@@ -700,14 +700,14 @@ typedef struct {
 static HANDLE bl_launch_worker = NULL;
 static int bl_launch_result = 0;
 
-int bleek_uninstall_cancel(void) {
+int bleep_uninstall_cancel(void) {
     InterlockedExchange(&bl_launch_cancel, 1);
     return 1;
 }
 
 static unsigned __stdcall bl_restore_thread_fn(void *arg) {
     wchar_t *desc = (wchar_t *)arg;
-    (void)bleek_restore_point(desc);
+    (void)bleep_restore_point(desc);
     free(desc);
     return 0;
 }
@@ -732,7 +732,7 @@ static unsigned __stdcall bl_launch_worker_fn(void *arg) {
     return (unsigned)rc;
 }
 
-int bleek_uninstall_start(uint64_t hwnd, const wchar_t *src, const wchar_t *name, const wchar_t *cmd, int launch, const wchar_t *restore_desc) {
+int bleep_uninstall_start(uint64_t hwnd, const wchar_t *src, const wchar_t *name, const wchar_t *cmd, int launch, const wchar_t *restore_desc) {
     if (bl_launch_worker) {
         if (WaitForSingleObject(bl_launch_worker, 0) == WAIT_TIMEOUT) return -999;
         CloseHandle(bl_launch_worker);
@@ -754,7 +754,7 @@ int bleek_uninstall_start(uint64_t hwnd, const wchar_t *src, const wchar_t *name
     return 3;
 }
 
-int bleek_uninstall_status(void) {
+int bleep_uninstall_status(void) {
     if (!bl_launch_worker) return bl_launch_result;
     if (WaitForSingleObject(bl_launch_worker, 0) == WAIT_TIMEOUT) return 3;
     DWORD code = 0;
@@ -765,7 +765,7 @@ int bleek_uninstall_status(void) {
     return rc;
 }
 
-int bleek_removed(const wchar_t *source,const wchar_t *code) {
+int bleep_removed(const wchar_t *source,const wchar_t *code) {
     return removed(source,code);
 }
 static void normalize_loc(const wchar_t *in,wchar_t *out,DWORD cap) {
@@ -1032,7 +1032,7 @@ static BOOL product_guid_of(HKEY key,const wchar_t *src,wchar_t *out,DWORD cap) 
         guid_in_text(buf,out,cap)) return TRUE;
     if (src && guid_in_text(src,out,cap)) return TRUE;
     cb=sizeof buf;
-    if (key && !RegGetValueW(key,NULL,L"BleekOriginalSource",RRF_RT_REG_SZ,NULL,buf,&cb)) {
+    if (key && !RegGetValueW(key,NULL,L"BleepOriginalSource",RRF_RT_REG_SZ,NULL,buf,&cb)) {
         const wchar_t *leaf=buf;
         for (const wchar_t *p=buf;*p;p++) if (*p==L'\\') leaf=p+1;
         if (guid_shape_ok(leaf)) { wcsncpy_s(out,cap,leaf,cap-1); return TRUE; }
@@ -1236,7 +1236,7 @@ static BOOL resolved_folder(HKEY key,const wchar_t *src,const wchar_t *name,wcha
     return FALSE;
 }
 
-int bleek_resolve_folder(const wchar_t *src,const wchar_t *name,const wchar_t *location,wchar_t *out,DWORD cap) {
+int bleep_resolve_folder(const wchar_t *src,const wchar_t *name,const wchar_t *location,wchar_t *out,DWORD cap) {
     if (!src || !name || !out || cap<MAX_PATH) return 0;
     if (location && *location && try_candidate(location,out,cap)) return 1;
     HKEY key=registration(src,name,KEY_READ);
@@ -1529,7 +1529,7 @@ static BOOL copy_values(HKEY from,HKEY to,BOOL restore) {
     for (DWORD i=0;ok && i<count;i++) {
         DWORD len=maxName+2,bytes=maxData+1,type;
         if (RegEnumValueW(from,i,name,&len,NULL,&type,data,&bytes)) { ok=FALSE; break; }
-        if (!_wcsicmp(name,L"BleekOriginalSource") || !_wcsicmp(name,L"BleekQuarantinePath")) {
+        if (!_wcsicmp(name,L"BleepOriginalSource") || !_wcsicmp(name,L"BleepQuarantinePath")) {
             if (!restore) ok=FALSE;
             continue;
         }
@@ -1554,7 +1554,7 @@ static BOOL valid_tag_guid(const wchar_t *tag,GUID *id) {
     return TRUE;
 }
 
-// Delete only Bleek's own recovery key subtree (values plus Trace manifest).
+// Delete only Bleep's own recovery key subtree (values plus Trace manifest).
 static BOOL delete_key_tree(HKEY hive,const wchar_t *subkey,int depth) {
     if (depth>8) return FALSE;
     HKEY key;
@@ -1579,15 +1579,15 @@ static BOOL delete_key_tree(HKEY hive,const wchar_t *subkey,int depth) {
 
 static BOOL delete_recovery_tag(const wchar_t *tag) {
     wchar_t backup[128];
-    swprintf(backup,128,BLEEK_RECOVERY_KEY_W L"\\%ls",tag);
+    swprintf(backup,128,BLEEP_RECOVERY_KEY_W L"\\%ls",tag);
     // One retry: a purge that already recycled the folder must not strand
     // the orphan recovery key (purge -2) on a transient delete failure.
     for (int attempt=0;attempt<2;attempt++) {
         BOOL user=delete_key_tree(HKEY_CURRENT_USER,backup,0);
         BOOL machine=delete_key_tree(HKEY_LOCAL_MACHINE,backup,0);
         if (user && machine) {
-            sweep_bleek_parents(HKEY_CURRENT_USER);
-            sweep_bleek_parents(HKEY_LOCAL_MACHINE);
+            sweep_bleep_parents(HKEY_CURRENT_USER);
+            sweep_bleep_parents(HKEY_LOCAL_MACHINE);
             return TRUE;
         }
     }
@@ -1601,21 +1601,21 @@ static HKEY open_recovery(const wchar_t *tag,REGSAM access,HKEY *hive_out,
                           const wchar_t *want_loc,const wchar_t *want_dest) {
     const HKEY hives[2]={HKEY_CURRENT_USER,HKEY_LOCAL_MACHINE};
     wchar_t backup[128];
-    swprintf(backup,128,BLEEK_RECOVERY_KEY_W L"\\%ls",tag);
+    swprintf(backup,128,BLEEP_RECOVERY_KEY_W L"\\%ls",tag);
     for (int i=0;i<2;i++) {
         HKEY key;
         if (RegOpenKeyExW(hives[i],backup,0,access,&key)) continue;
         DWORD cb=0;
-        if (RegQueryValueExW(key,L"BleekOriginalSource",NULL,NULL,NULL,&cb) ||
-            RegQueryValueExW(key,L"BleekQuarantinePath",NULL,NULL,NULL,&cb)) {
+        if (RegQueryValueExW(key,L"BleepOriginalSource",NULL,NULL,NULL,&cb) ||
+            RegQueryValueExW(key,L"BleepQuarantinePath",NULL,NULL,NULL,&cb)) {
             RegCloseKey(key);
             continue;
         }
         if (want_src) {
             wchar_t loc[MAX_PATH];
             normalize_loc(field_value(key,L"InstallLocation"),loc,MAX_PATH);
-            if (!field(key,L"BleekOriginalSource",want_src) || !field(key,L"DisplayName",want_name) ||
-                _wcsicmp(loc,want_loc) || !field(key,L"BleekQuarantinePath",want_dest)) {
+            if (!field(key,L"BleepOriginalSource",want_src) || !field(key,L"DisplayName",want_name) ||
+                _wcsicmp(loc,want_loc) || !field(key,L"BleepQuarantinePath",want_dest)) {
                 RegCloseKey(key);
                 continue;
             }
@@ -1657,20 +1657,20 @@ static int restore_folder(const wchar_t *src,const wchar_t *name,const wchar_t *
     return restored;
 }
 
-int bleek_undo(const wchar_t *src,const wchar_t *name,const wchar_t *location) {
+int bleep_undo(const wchar_t *src,const wchar_t *name,const wchar_t *location) {
     if (!*last_tag) return 0;
     int ok=restore_folder(src,name,location,last_tag);
     if (ok) *last_tag=0;
     return ok;
 }
 // Stranded quarantine from the old -3 path: the folder was renamed to
-// <path>.bleek-{GUID} and a recovery record saved, but deleting the ARP
+// <path>.bleep-{GUID} and a recovery record saved, but deleting the ARP
 // entry failed and renaming back also failed. The ARP entry still points at
 // the missing original path, so owned_folder fails and a plain retry dies
 // -12. Verify the stranded folder against its recovery record instead:
 // preflight reports eligible, apply finishes the ARP delete (or -3 again).
 static int stranded_quarantine(const wchar_t *src,const wchar_t *name,const wchar_t *path,HKEY hive,BOOL machine,int apply) {
-    const wchar_t *root=BLEEK_RECOVERY_KEY_W;
+    const wchar_t *root=BLEEP_RECOVERY_KEY_W;
     HKEY keys;
     if (RegOpenKeyExW(hive,root,0,KEY_READ|KEY_WOW64_64KEY,&keys)) return 0;
     wchar_t leaf[64];
@@ -1684,10 +1684,10 @@ static int stranded_quarantine(const wchar_t *src,const wchar_t *name,const wcha
         HKEY saved;
         if (RegOpenKeyExW(hive,sub,0,KEY_READ,&saved)) continue;
         DWORD cb=sizeof orig;
-        BOOL match=!RegGetValueW(saved,NULL,L"BleekOriginalSource",RRF_RT_REG_SZ,NULL,orig,&cb) &&
+        BOOL match=!RegGetValueW(saved,NULL,L"BleepOriginalSource",RRF_RT_REG_SZ,NULL,orig,&cb) &&
             !_wcsicmp(orig,src);
         cb=sizeof dest;
-        match=match && !RegGetValueW(saved,NULL,L"BleekQuarantinePath",RRF_RT_REG_SZ,NULL,dest,&cb);
+        match=match && !RegGetValueW(saved,NULL,L"BleepQuarantinePath",RRF_RT_REG_SZ,NULL,dest,&cb);
         if (match) {
             swprintf(expected,MAX_PATH,L"%ls" QUARANTINE_SUFFIX_FMT,path,leaf);
             SetLastError(ERROR_SUCCESS);
@@ -1903,7 +1903,7 @@ static int quarantine_ex(const wchar_t *src,const wchar_t *name,const wchar_t *l
         // Safety net for direct deletion (no quarantine stage): when the
         // RestorePoint preference is on, a Windows restore point must
         // exist before any mutation. Pref off = delete immediately.
-        if (bleek_pref(L"RestorePoint",-1,0)==1 && bleek_restore_point(BLEEK_DISPLAY_W L" force removal")!=1) {
+        if (bleep_pref(L"RestorePoint",-1,0)==1 && bleep_restore_point(BLEEP_DISPLAY_W L" force removal")!=1) {
             RegCloseKey(key); return -30;
         }
         stop_services_in_folder(path);
@@ -1925,7 +1925,7 @@ static int quarantine_ex(const wchar_t *src,const wchar_t *name,const wchar_t *l
 static int quarantine(const wchar_t *src,const wchar_t *name,const wchar_t *location,int apply,BOOL machine) {
     return quarantine_ex(src,name,location,apply,machine,NULL);
 }
-int bleek_force(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *location,int apply) {
+int bleep_force(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar_t *location,int apply) {
     BOOL machine=!wcsncmp(src,L"HKLM\\",5);
     if (!machine && wcsncmp(src,L"HKCU\\",5)) return 0;
     if (apply!=1) return quarantine(src,name,location,apply,machine);
@@ -1939,9 +1939,9 @@ int bleek_force(uint64_t hwnd,const wchar_t *src,const wchar_t *name,const wchar
 }
 
 // Asynchronous force removal on a worker thread (mirrors the store.c
-// bleek_store_* pattern): the GUI polls bleek_force_status and never
+// bleep_store_* pattern): the GUI polls bleep_force_status and never
 // blocks its UI thread on the quarantine. Status 3 = still running;
-// any other value is the bleek_force return code (which never returns
+// any other value is the bleep_force return code (which never returns
 // 3). The native call itself is uninterruptible until it returns, so
 // a cancel only stops polling — the worker may still finish.
 typedef struct {
@@ -1956,13 +1956,13 @@ static int bl_force_result = 0;
 static unsigned __stdcall bl_force_worker_fn(void *arg) {
     BlForceJob *job = (BlForceJob *)arg;
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    int rc = bleek_force(job->hwnd, job->src, job->name, job->loc, job->apply);
+    int rc = bleep_force(job->hwnd, job->src, job->name, job->loc, job->apply);
     if (SUCCEEDED(hr)) CoUninitialize();
     free(job);
     return (unsigned)rc;
 }
 
-int bleek_force_start(uint64_t hwnd, const wchar_t *src, const wchar_t *name, const wchar_t *loc, int apply) {
+int bleep_force_start(uint64_t hwnd, const wchar_t *src, const wchar_t *name, const wchar_t *loc, int apply) {
     if (bl_force_worker) {
         if (WaitForSingleObject(bl_force_worker, 0) == WAIT_TIMEOUT) return -999;
         CloseHandle(bl_force_worker);
@@ -1982,7 +1982,7 @@ int bleek_force_start(uint64_t hwnd, const wchar_t *src, const wchar_t *name, co
     return 3;
 }
 
-int bleek_force_status(void) {
+int bleep_force_status(void) {
     if (!bl_force_worker) return bl_force_result;
     if (WaitForSingleObject(bl_force_worker, 0) == WAIT_TIMEOUT) return 3;
     DWORD code = 0;
@@ -1995,14 +1995,14 @@ int bleek_force_status(void) {
 
 // Asynchronous depth scan in a child copy of this process (the scan is
 // Blood code and cannot run on a native thread; the GUI passes a
-// request file and polls for the result file, like bleek_store_*).
+// request file and polls for the result file, like bleep_store_*).
 // Status 3 = still running; otherwise the child exit code
 // (0 = result file written). Starting a new job terminates a stale
 // one from a closed depth window so the shared files stay single-owner.
 static HANDLE bl_dscan_process = NULL;
 static int bl_dscan_result = 0;
 
-int bleek_dscan_start(const wchar_t *req, const wchar_t *out) {
+int bleep_dscan_start(const wchar_t *req, const wchar_t *out) {
     if (bl_dscan_process) {
         if (WaitForSingleObject(bl_dscan_process, 0) == WAIT_TIMEOUT) {
             TerminateProcess(bl_dscan_process, 1);
@@ -2017,7 +2017,7 @@ int bleek_dscan_start(const wchar_t *req, const wchar_t *out) {
     if (!GetModuleFileNameW(NULL, self, MAX_PATH)) return 0;
     wchar_t line[4096];
     if (wcslen(self) + wcslen(req) + wcslen(out) + 40 >= 4096) return 0;
-    swprintf(line, 4096, L"\"%ls\" --bleek-depth-scan \"%ls\" \"%ls\"", self, req, out);
+    swprintf(line, 4096, L"\"%ls\" --bleep-depth-scan \"%ls\" \"%ls\"", self, req, out);
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi = {0};
     if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return 0;
@@ -2026,10 +2026,10 @@ int bleek_dscan_start(const wchar_t *req, const wchar_t *out) {
     return 3;
 }
 
-// Cancel an in-flight depth scan: terminate bleek's own scan child and
+// Cancel an in-flight depth scan: terminate bleep's own scan child and
 // reap it so the caller can delete the temp req/out files without the
 // child recreating them after the dialog closes.
-int bleek_dscan_cancel(void) {
+int bleep_dscan_cancel(void) {
     if (!bl_dscan_process) return bl_dscan_result;
     if (WaitForSingleObject(bl_dscan_process, 0) == WAIT_TIMEOUT) {
         TerminateProcess(bl_dscan_process, 1);
@@ -2041,7 +2041,7 @@ int bleek_dscan_cancel(void) {
     return 0;
 }
 
-int bleek_dscan_status(void) {
+int bleep_dscan_status(void) {
     if (!bl_dscan_process) return bl_dscan_result;
     if (WaitForSingleObject(bl_dscan_process, 0) == WAIT_TIMEOUT) return 3;
     DWORD code = 0;
@@ -2094,7 +2094,7 @@ static void clear_readonly_tree(const wchar_t *path,int depth) {
 static BOOL recycle_quarantine(const wchar_t *path,BOOL permanent) {
     if (recycle_quarantine_once(path,permanent)) return TRUE;
     // Read-only files inside the quarantined folder can fail the first
-    // recycle; clear the attribute inside Bleek's own quarantine and retry once.
+    // recycle; clear the attribute inside Bleep's own quarantine and retry once.
     clear_readonly_tree(path,0);
     return recycle_quarantine_once(path,permanent);
 }
@@ -2150,7 +2150,7 @@ static void collect_orphan_roots(OrphanRoots *roots) {
                 swprintf(source,512,L"%ls\\%ls\\%ls",i?L"HKCU":L"HKLM",uninst[j],leaf);
                 // No service/process fallbacks here: enumerating both per
                 // blank-location entry made bogus-tag purge refusal cost
-                // ~15 s (parity with bleek_resolve_folder).
+                // ~15 s (parity with bleep_resolve_folder).
                 BOOL ok=resolved_folder(ck,source,nm,loc,MAX_PATH,FALSE);
                 RegCloseKey(ck);
                 if (!ok) continue;
@@ -2240,7 +2240,7 @@ static int find_orphan_quarantine(const wchar_t *tag,wchar_t *out,size_t cap) {
     return 1;
 }
 
-int bleek_purge(const wchar_t *tag,int apply) {
+int bleep_purge(const wchar_t *tag,int apply) {
     GUID id;
     if (!valid_tag_guid(tag,&id)) return 0;
     wchar_t quarantine[MAX_PATH],src[512],loc[MAX_PATH],expected[MAX_PATH],name[512];
@@ -2248,7 +2248,7 @@ int bleek_purge(const wchar_t *tag,int apply) {
     HKEY key=open_recovery(tag,KEY_READ,&found_hive,NULL,NULL,NULL,NULL);
     if (!key) {
         // No recovery record in HKCU or HKLM. Only a unique, exact-shape
-        // <install>.bleek-{GUID} folder in known/registered install roots is
+        // <install>.bleep-{GUID} folder in known/registered install roots is
         // eligible; its original path must be absent, unprotected and unshared.
         wchar_t orphan[MAX_PATH];
         if (find_orphan_quarantine(tag,orphan,MAX_PATH)!=1) return 0;
@@ -2267,12 +2267,12 @@ int bleek_purge(const wchar_t *tag,int apply) {
         return 1;
     }
     DWORD cb=sizeof src;
-    BOOL ok=!RegGetValueW(key,NULL,L"BleekOriginalSource",RRF_RT_REG_SZ,NULL,src,&cb) &&
+    BOOL ok=!RegGetValueW(key,NULL,L"BleepOriginalSource",RRF_RT_REG_SZ,NULL,src,&cb) &&
         *src && wcslen(src)<=400 &&
         (!wcsncmp(src,L"HKLM\\",5) || !wcsncmp(src,L"HKCU\\",5)) &&
         wcsstr(src,L"\\CurrentVersion\\Uninstall\\");
     cb=sizeof quarantine;
-    ok=ok && !RegGetValueW(key,NULL,L"BleekQuarantinePath",RRF_RT_REG_SZ,NULL,quarantine,&cb) &&
+    ok=ok && !RegGetValueW(key,NULL,L"BleepQuarantinePath",RRF_RT_REG_SZ,NULL,quarantine,&cb) &&
         *quarantine && !wcsstr(quarantine,L"..");
     cb=sizeof name;
     ok=ok && !RegGetValueW(key,NULL,L"DisplayName",RRF_RT_REG_SZ,NULL,name,&cb) && *name;
@@ -2336,8 +2336,8 @@ int bleek_purge(const wchar_t *tag,int apply) {
 // Asynchronous purge on a worker thread (mirrors the force worker
 // above): recycling a large quarantined folder takes seconds and must
 // not block the UI thread. Status 3 = still running; any other value
-// is the bleek_purge return code (1, 0, -1, -2 — never 3).
-// bleek_purge initializes COM itself on the worker thread.
+// is the bleep_purge return code (1, 0, -1, -2 — never 3).
+// bleep_purge initializes COM itself on the worker thread.
 typedef struct { wchar_t tag[64]; int apply; } BlPurgeJob;
 
 static HANDLE bl_purge_worker = NULL;
@@ -2345,12 +2345,12 @@ static int bl_purge_result = 0;
 
 static unsigned __stdcall bl_purge_worker_fn(void *arg) {
     BlPurgeJob *job = (BlPurgeJob *)arg;
-    int rc = bleek_purge(job->tag, job->apply);
+    int rc = bleep_purge(job->tag, job->apply);
     free(job);
     return (unsigned)rc;
 }
 
-int bleek_purge_start(const wchar_t *tag, int apply) {
+int bleep_purge_start(const wchar_t *tag, int apply) {
     if (bl_purge_worker) {
         if (WaitForSingleObject(bl_purge_worker, 0) == WAIT_TIMEOUT) return -999;
         CloseHandle(bl_purge_worker);
@@ -2367,7 +2367,7 @@ int bleek_purge_start(const wchar_t *tag, int apply) {
     return 3;
 }
 
-int bleek_purge_status(void) {
+int bleep_purge_status(void) {
     if (!bl_purge_worker) return bl_purge_result;
     if (WaitForSingleObject(bl_purge_worker, 0) == WAIT_TIMEOUT) return 3;
     DWORD code = 0;
@@ -2417,14 +2417,14 @@ static BOOL owned_path(const wchar_t *path) {
     return FALSE;
 }
 
-int bleek_schedule_delete(const wchar_t *path,int apply) {
+int bleep_schedule_delete(const wchar_t *path,int apply) {
     if (!path || !canonical_target(path,TRUE) || protected_install_dir(path) ||
         shared_install(L"",path) || !owned_path(path)) return 0;
     if (!apply) return 1;
     // Record first: a crash between scheduling and recording must never
     // leave a pending delete with no restart record. On schedule failure
     // the record is removed again so no phantom pending delete remains.
-    if (!bleek_restart_record(path,L"")) return -2;
+    if (!bleep_restart_record(path,L"")) return -2;
     if (!MoveFileExW(path,NULL,MOVEFILE_DELAY_UNTIL_REBOOT)) {
         DWORD err=GetLastError();
         HKEY rec;
@@ -2432,7 +2432,7 @@ int bleek_schedule_delete(const wchar_t *path,int apply) {
             RegDeleteValueW(rec,path);
             RegCloseKey(rec);
             delete_key_if_empty(HKEY_CURRENT_USER,restart_key);
-            sweep_bleek_parents(HKEY_CURRENT_USER);
+            sweep_bleep_parents(HKEY_CURRENT_USER);
         }
         return err==ERROR_ACCESS_DENIED || err==ERROR_PRIVILEGE_NOT_HELD ? -13 : -1;
     }
@@ -2440,19 +2440,19 @@ int bleek_schedule_delete(const wchar_t *path,int apply) {
 }
 
 // W2 audit log: best-effort append-only JSONL at
-// %LOCALAPPDATA%\Bleek\logs\bleek-audit.jsonl. A failed append never
+// %LOCALAPPDATA%\Bleep\logs\bleep-audit.jsonl. A failed append never
 // changes the operation result; --purge-tag remains the only eraser of
 // recovery records, and the log is local-only (never uploaded).
 static void audit_append(const wchar_t *action,const wchar_t *target,int rc) {
     wchar_t dir[MAX_PATH];
     if (FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,0,dir))) return;
     if (wcslen(dir)+32>=MAX_PATH) return;
-    wcscat_s(dir,MAX_PATH,L"\\" BLEEK_DISPLAY_W);
+    wcscat_s(dir,MAX_PATH,L"\\" BLEEP_DISPLAY_W);
     CreateDirectoryW(dir,NULL);
     wcscat_s(dir,MAX_PATH,L"\\logs");
     CreateDirectoryW(dir,NULL);
     wchar_t path[MAX_PATH];
-    swprintf(path,MAX_PATH,L"%ls\\" BLEEK_NAME_W L"-audit.jsonl",dir);
+    swprintf(path,MAX_PATH,L"%ls\\" BLEEP_NAME_W L"-audit.jsonl",dir);
     SYSTEMTIME st;
     GetLocalTime(&st);
     wchar_t line[4096];
@@ -2481,11 +2481,11 @@ static void audit_append(const wchar_t *action,const wchar_t *target,int rc) {
 }
 
 // W2 portable-at-path: remove an explicit user-pointed folder that has
-// no registration. Gates mirror bleek_schedule_delete (canonical,
+// no registration. Gates mirror bleep_schedule_delete (canonical,
 // unprotected, unshared) plus a top-level executable requirement, so a
 // mis-pointed data folder is refused. Apply recycles via the same
 // Recycle-Bin-first path as force removal; nothing is permanent.
-int bleek_portable_remove(const wchar_t *path,int apply) {
+int bleep_portable_remove(const wchar_t *path,int apply) {
     if (!path || !canonical_target(path,TRUE) || protected_install_dir(path) ||
         shared_install(L"",path)) return 0;
     wchar_t pat[MAX_PATH];
@@ -2511,7 +2511,7 @@ int bleek_portable_remove(const wchar_t *path,int apply) {
 // W2 thin winget: absolute System32 resolution (never PATH lookup),
 // exact-id uninstall only. apply=0 is the preflight (winget present and
 // id well-formed); the Blood CLI prints the `winget list` preview text.
-int bleek_winget_uninstall(const wchar_t *id,int apply) {
+int bleep_winget_uninstall(const wchar_t *id,int apply) {
     if (!id || !*id || wcslen(id)>=256 || id[0]==L'-' ||
         wcspbrk(id,L" \t\"/\\|\r\n<>") || wcsstr(id,L"..")) return -22;
     wchar_t exe[MAX_PATH];
@@ -2540,12 +2540,12 @@ int bleek_winget_uninstall(const wchar_t *id,int apply) {
 }
 
 // W2 cross-session undo: restore a quarantined folder by recovery tag
-// (the in-memory bleek_undo only works in the session that quarantined).
+// (the in-memory bleep_undo only works in the session that quarantined).
 // Reads src/name/location from the retained Recovery record and reuses
 // restore_folder, which re-validates removed(shared/protected) state.
 // apply=0 is the preview: record present, quarantine folder canonical,
 // original path currently absent.
-int bleek_undo_tag(const wchar_t *tag,int apply) {
+int bleep_undo_tag(const wchar_t *tag,int apply) {
     GUID id;
     if (!valid_tag_guid(tag,&id)) return 0;
     wchar_t quarantine[MAX_PATH],src[512],loc[MAX_PATH],name[512];
@@ -2553,12 +2553,12 @@ int bleek_undo_tag(const wchar_t *tag,int apply) {
     HKEY key=open_recovery(tag,KEY_READ,&found_hive,NULL,NULL,NULL,NULL);
     if (!key) return 0;
     DWORD cb=sizeof src;
-    BOOL ok=!RegGetValueW(key,NULL,L"BleekOriginalSource",RRF_RT_REG_SZ,NULL,src,&cb) &&
+    BOOL ok=!RegGetValueW(key,NULL,L"BleepOriginalSource",RRF_RT_REG_SZ,NULL,src,&cb) &&
         *src && wcslen(src)<=400 &&
         (!wcsncmp(src,L"HKLM\\",5) || !wcsncmp(src,L"HKCU\\",5)) &&
         wcsstr(src,L"\\CurrentVersion\\Uninstall\\");
     cb=sizeof quarantine;
-    ok=ok && !RegGetValueW(key,NULL,L"BleekQuarantinePath",RRF_RT_REG_SZ,NULL,quarantine,&cb) &&
+    ok=ok && !RegGetValueW(key,NULL,L"BleepQuarantinePath",RRF_RT_REG_SZ,NULL,quarantine,&cb) &&
         *quarantine && !wcsstr(quarantine,L"..");
     cb=sizeof name;
     ok=ok && !RegGetValueW(key,NULL,L"DisplayName",RRF_RT_REG_SZ,NULL,name,&cb) && *name;

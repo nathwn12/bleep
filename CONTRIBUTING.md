@@ -1,4 +1,4 @@
-# Contributing to bleek
+# Contributing to bleep
 
 Rule packs are the main way to help. Keep rules small, literal, and conservative.
 
@@ -54,8 +54,8 @@ When a rule mixes paths, use the highest risk of any path. When in doubt, split 
 
 1. Parse the pack as JSON and check the six fields and types.
 2. Check unique `id` namespacing and the path-safety rules above.
-3. Run `blood check`, `blood lint` and `blood test` in the repo root for code-adjacent changes. `build.ps1` calls `sync-config.ps1` first so identity and version stay single-sourced from `bleek.conf`; build from a clean copy with `pwsh -File .\build.ps1` (see "Build and test" in [README.md](README.md) for prerequisites).
-4. Run `.\bleek-cli.exe --mode deep --json --rules <dir>` on a test host and inspect findings for false positives. Rule paths are checked in the `deep` tier.
+3. Run `blood check`, `blood lint` and `blood test` in the repo root for code-adjacent changes. `build.ps1` calls `sync-config.ps1` first so identity and version stay single-sourced from `bleep.conf`; build from a clean copy with `pwsh -File .\build.ps1` (see "Build and test" in [README.md](README.md) for prerequisites).
+4. Run `.\bleep-cli.exe --mode deep --json --rules <dir>` on a test host and inspect findings for false positives. Rule paths are checked in the `deep` tier.
 
 ## Attribution and license compatibility
 

@@ -1,12 +1,12 @@
 # Roadmap
 
-## 0.1.0 · Bleek candidate
+## 0.1.0 · Bleep candidate
 
-Bleek targets Windows 10 1607 (build 14393) or Windows 11 x64 (AMD64 runtime) and ships as both a portable edition (`bleek.exe` + `bleek-cli.exe`) and an installer edition (`bleek-setup-0.1.0.exe` built from `installer/bleek.iss`, including `generated/installer.inc.iss`). All identity and version values are generated from `bleek.conf` by `sync-config.ps1`. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
+Bleep targets Windows 10 1607 (build 14393) or Windows 11 x64 (AMD64 runtime) and ships as both a portable edition (`bleep.exe` + `bleep-cli.exe`) and an installer edition (`bleep-setup-0.1.0.exe` built from `installer/bleep.iss`, including `generated/installer.inc.iss`). All identity and version values are generated from `bleep.conf` by `sync-config.ps1`. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
 
 - **Inventory:** Search, sort and filter desktop registrations. Desktop apps include Microsoft by default; use **View → Hide Microsoft apps** to exclude them, and **View → Microsoft Store apps** to load Store packages asynchronously on demand.
 - **Removal:** Use registered uninstallers, review a batch queue, or use multi-select GUI **Force Removal** / CLI `--force-batch` for eligible installations. [Removal safeguards](UNINSTALLERS.md) describe the limits of each path.
-- **Review:** In the findings footer, **Delete selected (N)** sits beside **Close**. N counts checked items and requires explicit confirmation; optional auto in-depth leftover scanning is offered on removal and on installer uninstall. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+- **Review:** In the findings footer, **Delete selected (N)** sits beside **Close**. N counts checked items and requires explicit confirmation; optional auto in-depth leftover scanning is offered on removal and on installer uninstall. Bleep schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 - **Scanning:** Keep discovery bounded and enforce protected paths for built-in and [external rules](RULE-SCHEMA.md).
 
 ## Research candidates

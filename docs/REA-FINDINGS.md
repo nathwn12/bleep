@@ -1,6 +1,6 @@
 # REA Findings: Geek Uninstaller 1.6.1.201 — Clean-Room Behavioral Design Brief
 
-> **Historical research (superseded for Bleek 0.1.0).** The sampled checksum, size and addresses below concern third-party binaries, not Bleek 0.1.0. Observations and recommendations concern the sampled binary. See the [0.1.0 roadmap](ROADMAP.md) for Bleek’s implementation.
+> **Historical research (superseded for Bleep 0.1.0).** The sampled checksum, size and addresses below concern third-party binaries, not Bleep 0.1.0. Observations and recommendations concern the sampled binary. See the [0.1.0 roadmap](ROADMAP.md) for Bleep’s implementation.
 
 **Target:** `<sample-dir>\geek.exe` (PE32 x86, 11,966,888 bytes, SHA-256 `0072b563000d8a0c58f3ed21911fecd1244f357a04c3bd7ff4a83115f98ae807`, image base `0x400000`). Static REA/Ghidra 12.2 analysis only; the binary was never executed. Every ID below is an REA `evidence_id` unless marked as an address of a defined string or xref result.
 

@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 pub const HKEY_CLASSES_ROOT: u64 = 0x80000000
 pub const HKEY_CURRENT_USER: u64 = 0x80000001
@@ -43,9 +43,9 @@ pub shareable extern service WinRegSys {
     fn lstrlen_w(@ptr s: [u16]) -> std.ffi.CSize = "lstrlenW"
     // Auto-scale inputs are declared here (not on WinNativeSys) because every
     // scan path already requires this shareable service; implementations are
-    // bleek_logical_processors / bleek_total_phys_mb in cleanup.c.
-    fn logical_processors() -> u32 = "bleek_logical_processors"
-    fn total_phys_mb() -> u64 = "bleek_total_phys_mb"
+    // bleep_logical_processors / bleep_total_phys_mb in cleanup.c.
+    fn logical_processors() -> u32 = "bleep_logical_processors"
+    fn total_phys_mb() -> u64 = "bleep_total_phys_mb"
 }
 
 pub fn wide(s: str) -> Vec<u16> {

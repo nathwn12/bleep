@@ -1,7 +1,7 @@
 #include "identity.h"
 
 // Included by caption.c after the context-click bridge's state.
-// One scale for every Bleek surface: 1 unit = 1 px at 96 DPI, multiplied by
+// One scale for every Bleep surface: 1 unit = 1 px at 96 DPI, multiplied by
 // DPI/96. That is exactly Blood's logical pt (shell scale = DPI/96, its text
 // renderer uses 1:1 logical pixels, never DPI/72), so native popups match
 // the main UI: 11.5-12 text, 30-high rows and buttons.
@@ -11,7 +11,7 @@ static const wchar_t *const menu_text[] = {
     L"", L"Refresh", L"Export inventory\u2026", L"Exit",
     L"Uninstall", L"Force removal", L"Deselect",
     L"Sort by name", L"", /* id 8 retired: publisher sort removed */ L"Sort by size", L"Sort by install date",
-    L"Clear search", L"About " BLEEK_DISPLAY_W, L"How to uninstall",
+    L"Clear search", L"About " BLEEP_DISPLAY_W, L"How to uninstall",
     L"Desktop apps", L"1 GB or larger", L"", L"Clear all filters",
     L"Installation folder", L"Find program", L"Registry entry", L"Auto-fit columns",
     L"", L"Microsoft Store apps", L"Program properties", L"Hide Microsoft apps", L"Show hidden entries", L"Batch select", L"Restore point"
@@ -71,9 +71,9 @@ typedef struct {
     int ids[20], y[21];
     HFONT font;
     BOOL cancel;
-} BleekPopup;
+} BleepPopup;
 
-static int menu_step(const BleekPopup *m, int start, int step) {
+static int menu_step(const BleepPopup *m, int start, int step) {
     int i = start < 0 ? (step > 0 ? -1 : 0) : start;
     for (int n = 0; n < m->count; ++n) {
         i = (i + step + m->count) % m->count;
@@ -82,7 +82,7 @@ static int menu_step(const BleekPopup *m, int start, int step) {
     return -1;
 }
 
-static int menu_hit(const BleekPopup *m, POINT p) {
+static int menu_hit(const BleepPopup *m, POINT p) {
     if (p.x < 0 || p.x >= m->width) return -1;
     for (int i = 0; i < m->count; ++i)
         if (p.y >= m->y[i] && p.y < m->y[i+1] && menu_enabled(m->ids[i],m->state))
@@ -95,7 +95,7 @@ static void menu_fill(HDC dc, RECT r, COLORREF color) {
     FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
 }
 
-static void menu_paint(HWND w, const BleekPopup *m) {
+static void menu_paint(HWND w, const BleepPopup *m) {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(w,&ps);
     RECT frame = {0,0,m->width,m->height};
@@ -139,7 +139,7 @@ static void menu_paint(HWND w, const BleekPopup *m) {
 }
 
 static LRESULT CALLBACK menu_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
-    BleekPopup *m = (BleekPopup *)GetWindowLongPtrW(w,GWLP_USERDATA);
+    BleepPopup *m = (BleepPopup *)GetWindowLongPtrW(w,GWLP_USERDATA);
     if (msg == WM_NCCREATE)
         SetWindowLongPtrW(w,GWLP_USERDATA,(LONG_PTR)((CREATESTRUCTW *)lp)->lpCreateParams);
     if (m) switch (msg) {
@@ -170,7 +170,7 @@ static int menu_at(HWND owner, POINT screen) {
     return 0;
 }
 
-static int menu_loop(HWND w, HWND owner, BleekPopup *m, RECT initial, int index, BOOL hover) {
+static int menu_loop(HWND w, HWND owner, BleepPopup *m, RECT initial, int index, BOOL hover) {
     POINT last;
     GetCursorPos(&last);
     SetCapture(w);
@@ -276,7 +276,7 @@ static int menu_loop(HWND w, HWND owner, BleekPopup *m, RECT initial, int index,
 }
 
 static int show_menu(uint64_t hwnd, int index, int state, BOOL hover) {
-    static const wchar_t name[] = BLEEK_DISPLAY_W L".CommandPopup";
+    static const wchar_t name[] = BLEEP_DISPLAY_W L".CommandPopup";
     HWND owner = (HWND)(uintptr_t)hwnd;
     RECT initial, client;
     POINT origin = {0,0};
@@ -302,7 +302,7 @@ static int show_menu(uint64_t hwnd, int index, int state, BOOL hover) {
     cls.hCursor = LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
     cls.lpszClassName = name;
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 0;
-    BleekPopup m = {0};
+    BleepPopup m = {0};
     m.state = state;
     m.pressed = -2;
     HWND w = CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,name,L"",WS_POPUP,
@@ -339,7 +339,7 @@ static int show_menu(uint64_t hwnd, int index, int state, BOOL hover) {
 }
 
 // Negative input means hover; negative results switch menus after releasing capture.
-int bleek_menu(uint64_t hwnd, int index, int state) {
+int bleep_menu(uint64_t hwnd, int index, int state) {
     HWND owner = (HWND)(uintptr_t)hwnd;
     BOOL hover = index < 0;
     POINT cursor;

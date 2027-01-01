@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 fn sample_app(n: str, p: str) -> AppEntry {
     AppEntry {
@@ -422,7 +422,7 @@ test "normal third-party apps on Q and D are not protected" {
         assert !is_protected("E:\\Software\\TablePlus")
         assert !is_protected("D:\\Games\\Cyberpunk")
         assert !is_protected("E:\\Program Files\\Vendor\\app.exe")
-        assert !is_protected("C:\\Sample\\bleek\\build")
+        assert !is_protected("C:\\Sample\\bleep\\build")
     }
 }
 

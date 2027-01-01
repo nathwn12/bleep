@@ -3,7 +3,7 @@
 /// Extracts HICONs via SHGetFileInfoW, converts them to straight-alpha sRGB RGBA8
 /// texels via GetIconInfo + GetDIBits, and registers them with pkg/ui's live image
 /// table (`ui.Window.upload_image` / `ui.WindowHost.image`, 256-slot GPU pool).
-namespace bleek
+namespace bleep
 
 pub const SHGFI_ICON: u32 = 0x00000100
 pub const SHGFI_DISPLAYNAME: u32 = 0x00000200

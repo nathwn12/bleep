@@ -1,8 +1,8 @@
-/* close.c -- Bleek application blocker discovery and closure (Win32, UTF-16).
+/* close.c -- Bleep application blocker discovery and closure (Win32, UTF-16).
  *
  * Exported symbols:
- *   int bleek_blockers(const wchar_t *folder, int apply);
- *   int bleek_blockers_report(const wchar_t *folder, wchar_t *out, DWORD cap);
+ *   int bleep_blockers(const wchar_t *folder, int apply);
+ *   int bleep_blockers_report(const wchar_t *folder, wchar_t *out, DWORD cap);
  *
  * apply == 0: enumerate only; return matched windows + processes + services + tasks.
  * apply == 1: request WM_CLOSE on matched windows and SERVICE_CONTROL_STOP on
@@ -38,16 +38,16 @@
 
 #include "identity.h"
 
-#define BLEEK_MAX_PATH      1024
-#define BLEEK_MAX_TASKS     200
-#define BLEEK_MAX_DEPTH     3
-#define BLEEK_MAX_SERVICES  4096
+#define BLEEP_MAX_PATH      1024
+#define BLEEP_MAX_TASKS     200
+#define BLEEP_MAX_DEPTH     3
+#define BLEEP_MAX_SERVICES  4096
 
-#define BLEEK_F_WINDOWS     0x01u
-#define BLEEK_F_SERVICES    0x02u
-#define BLEEK_F_PROCESSES   0x04u
-#define BLEEK_F_DEL_SVCS    0x08u
-#define BLEEK_F_DEL_TASKS   0x10u
+#define BLEEP_F_WINDOWS     0x01u
+#define BLEEP_F_SERVICES    0x02u
+#define BLEEP_F_PROCESSES   0x04u
+#define BLEEP_F_DEL_SVCS    0x08u
+#define BLEEP_F_DEL_TASKS   0x10u
 
 typedef struct {
     HWND hwnd;
@@ -57,19 +57,19 @@ typedef struct {
 
 typedef struct {
     DWORD pid;
-    WCHAR path[BLEEK_MAX_PATH];
+    WCHAR path[BLEEP_MAX_PATH];
 } ProcItem;
 
 typedef struct {
     WCHAR name[256];
     WCHAR display[256];
-    WCHAR path[BLEEK_MAX_PATH];
+    WCHAR path[BLEEP_MAX_PATH];
 } SvcItem;
 
 typedef struct {
     WCHAR folder[280];
     WCHAR name[280];
-    WCHAR path[BLEEK_MAX_PATH];
+    WCHAR path[BLEEP_MAX_PATH];
 } TaskItem;
 
 typedef struct {
@@ -81,7 +81,7 @@ typedef struct {
 } TaskCom;
 
 typedef struct {
-    WCHAR root[BLEEK_MAX_PATH];
+    WCHAR root[BLEEP_MAX_PATH];
     WinItem *wins;
     int nwins, capwins;
     ProcItem *procs;
@@ -132,9 +132,9 @@ static BOOL under(const WCHAR *path, const WCHAR *base, BOOL allow_equal) {
 }
 
 static BOOL reparse_ancestor(const WCHAR *p) {
-    WCHAR buf[BLEEK_MAX_PATH];
+    WCHAR buf[BLEEP_MAX_PATH];
     size_t n = wcslen(p);
-    if (n >= BLEEK_MAX_PATH) return TRUE;
+    if (n >= BLEEP_MAX_PATH) return TRUE;
     memcpy(buf, p, (n + 1) * sizeof(WCHAR));
     strip_trailing(buf);
     for (WCHAR *q = buf + 3; *q; ) {
@@ -159,18 +159,18 @@ static BOOL canonical_handle(const WCHAR *path, BOOL dir, WCHAR *out, DWORD cap)
                            NULL, OPEN_EXISTING,
                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (h == INVALID_HANDLE_VALUE) return FALSE;
-    WCHAR tmp[BLEEK_MAX_PATH + 8];
-    DWORD n = GetFinalPathNameByHandleW(h, tmp, BLEEK_MAX_PATH + 8, FILE_NAME_NORMALIZED);
+    WCHAR tmp[BLEEP_MAX_PATH + 8];
+    DWORD n = GetFinalPathNameByHandleW(h, tmp, BLEEP_MAX_PATH + 8, FILE_NAME_NORMALIZED);
     CloseHandle(h);
-    if (n == 0 || n >= BLEEK_MAX_PATH + 8) return FALSE;
+    if (n == 0 || n >= BLEEP_MAX_PATH + 8) return FALSE;
     const WCHAR *src = tmp;
     if (!wcsncmp(tmp, L"\\\\?\\", 4)) src = tmp + 4;
     if (!drive_abs(src)) return FALSE;
-    WCHAR norm[BLEEK_MAX_PATH], cmp[BLEEK_MAX_PATH];
-    if (!GetFullPathNameW(path, BLEEK_MAX_PATH, norm, NULL)) return FALSE;
+    WCHAR norm[BLEEP_MAX_PATH], cmp[BLEEP_MAX_PATH];
+    if (!GetFullPathNameW(path, BLEEP_MAX_PATH, norm, NULL)) return FALSE;
     strip_trailing(norm);
-    if (wcslen(src) >= BLEEK_MAX_PATH) return FALSE;
-    wcscpy_s(cmp, BLEEK_MAX_PATH, src);
+    if (wcslen(src) >= BLEEP_MAX_PATH) return FALSE;
+    wcscpy_s(cmp, BLEEP_MAX_PATH, src);
     strip_trailing(cmp);
     if (_wcsicmp(norm, cmp)) return FALSE;
     if (wcslen(src) >= cap) return FALSE;
@@ -181,8 +181,8 @@ static BOOL canonical_handle(const WCHAR *path, BOOL dir, WCHAR *out, DWORD cap)
 
 static BOOL canonical_file_under(const WCHAR *path, const WCHAR *root,
                                  WCHAR *out, DWORD cap) {
-    WCHAR norm[BLEEK_MAX_PATH];
-    if (!GetFullPathNameW(path, BLEEK_MAX_PATH, norm, NULL)) return FALSE;
+    WCHAR norm[BLEEP_MAX_PATH];
+    if (!GetFullPathNameW(path, BLEEP_MAX_PATH, norm, NULL)) return FALSE;
     if (!clean_syntax(norm) || reparse_ancestor(norm)) return FALSE;
     if (!canonical_handle(norm, FALSE, out, cap)) return FALSE;
     return under(out, root, FALSE);
@@ -190,25 +190,25 @@ static BOOL canonical_file_under(const WCHAR *path, const WCHAR *root,
 
 static BOOL exe_from_cmd(const WCHAR *cmd, WCHAR *out, DWORD cap) {
     while (*cmd == L' ' || *cmd == L'\t') ++cmd;
-    WCHAR raw[BLEEK_MAX_PATH];
+    WCHAR raw[BLEEP_MAX_PATH];
     if (*cmd == L'"') {
         const WCHAR *end = wcschr(cmd + 1, L'"');
         if (!end) return FALSE;
         size_t n = (size_t)(end - cmd - 1);
-        if (!n || n >= BLEEK_MAX_PATH) return FALSE;
-        wcsncpy_s(raw, BLEEK_MAX_PATH, cmd + 1, n);
+        if (!n || n >= BLEEP_MAX_PATH) return FALSE;
+        wcsncpy_s(raw, BLEEP_MAX_PATH, cmd + 1, n);
     } else {
         const WCHAR *end = cmd;
         while (*end && *end != L' ' && *end != L'\t') ++end;
         size_t n = (size_t)(end - cmd);
-        if (!n || n >= BLEEK_MAX_PATH) return FALSE;
-        wcsncpy_s(raw, BLEEK_MAX_PATH, cmd, n);
+        if (!n || n >= BLEEP_MAX_PATH) return FALSE;
+        wcsncpy_s(raw, BLEEP_MAX_PATH, cmd, n);
     }
     if (wcschr(raw, L'%')) {
-        WCHAR exp[BLEEK_MAX_PATH];
-        DWORD n = ExpandEnvironmentStringsW(raw, exp, BLEEK_MAX_PATH);
-        if (!n || n >= BLEEK_MAX_PATH) return FALSE;
-        wcscpy_s(raw, BLEEK_MAX_PATH, exp);
+        WCHAR exp[BLEEP_MAX_PATH];
+        DWORD n = ExpandEnvironmentStringsW(raw, exp, BLEEP_MAX_PATH);
+        if (!n || n >= BLEEP_MAX_PATH) return FALSE;
+        wcscpy_s(raw, BLEEP_MAX_PATH, exp);
     }
     if (!drive_abs(raw)) return FALSE;
     if (wcslen(raw) >= cap) return FALSE;
@@ -216,35 +216,35 @@ static BOOL exe_from_cmd(const WCHAR *cmd, WCHAR *out, DWORD cap) {
     return TRUE;
 }
 
-static void add_protected(WCHAR roots[][BLEEK_MAX_PATH], int *n, const WCHAR *p) {
-    WCHAR can[BLEEK_MAX_PATH];
+static void add_protected(WCHAR roots[][BLEEP_MAX_PATH], int *n, const WCHAR *p) {
+    WCHAR can[BLEEP_MAX_PATH];
     if (*n >= 8 || !p || !clean_syntax(p)) return;
-    if (canonical_handle(p, TRUE, can, BLEEK_MAX_PATH))
-        wcscpy_s(roots[(*n)++], BLEEK_MAX_PATH, can);
+    if (canonical_handle(p, TRUE, can, BLEEP_MAX_PATH))
+        wcscpy_s(roots[(*n)++], BLEEP_MAX_PATH, can);
 }
 
-static void add_protected_env(WCHAR roots[][BLEEK_MAX_PATH], int *n,
+static void add_protected_env(WCHAR roots[][BLEEP_MAX_PATH], int *n,
                               const WCHAR *var, const WCHAR *child) {
-    WCHAR base[BLEEK_MAX_PATH];
-    DWORD len = GetEnvironmentVariableW(var, base, BLEEK_MAX_PATH);
-    if (!len || len >= BLEEK_MAX_PATH) return;
+    WCHAR base[BLEEP_MAX_PATH];
+    DWORD len = GetEnvironmentVariableW(var, base, BLEEP_MAX_PATH);
+    if (!len || len >= BLEEP_MAX_PATH) return;
     size_t blen = wcslen(base);
-    if (blen + wcslen(child) + 2 >= BLEEK_MAX_PATH) return;
-    if (base[blen - 1] != L'\\') wcscat_s(base, BLEEK_MAX_PATH, L"\\");
-    wcscat_s(base, BLEEK_MAX_PATH, child);
+    if (blen + wcslen(child) + 2 >= BLEEP_MAX_PATH) return;
+    if (base[blen - 1] != L'\\') wcscat_s(base, BLEEP_MAX_PATH, L"\\");
+    wcscat_s(base, BLEEP_MAX_PATH, child);
     add_protected(roots, n, base);
 }
 
 static int validate_folder(const WCHAR *folder, WCHAR *root, DWORD cap) {
-    WCHAR norm[BLEEK_MAX_PATH];
-    if (!folder || !root || !cap || !GetFullPathNameW(folder, BLEEK_MAX_PATH, norm, NULL))
+    WCHAR norm[BLEEP_MAX_PATH];
+    if (!folder || !root || !cap || !GetFullPathNameW(folder, BLEEP_MAX_PATH, norm, NULL))
         return -1;
     if (!clean_syntax(norm)) return -1;
     strip_trailing(norm);
     if (wcslen(norm) <= 3 || reparse_ancestor(norm)) return -1;
     if (!canonical_handle(norm, TRUE, root, cap)) return -1;
 
-    WCHAR prot[8][BLEEK_MAX_PATH];
+    WCHAR prot[8][BLEEP_MAX_PATH];
     int np = 0;
     WCHAR win[MAX_PATH];
     if (GetWindowsDirectoryW(win, MAX_PATH) && win[0])
@@ -281,10 +281,10 @@ static BOOL pid_path(DWORD pid, WCHAR *out, DWORD cap) {
 }
 
 static BOOL pid_under(Inventory *inv, DWORD pid, WCHAR *canonical) {
-    WCHAR raw[BLEEK_MAX_PATH];
+    WCHAR raw[BLEEP_MAX_PATH];
     if (!pid || pid == 4 || pid == GetCurrentProcessId()) return FALSE;
-    if (!pid_path(pid, raw, BLEEK_MAX_PATH)) return FALSE;
-    return canonical_file_under(raw, inv->root, canonical, BLEEK_MAX_PATH);
+    if (!pid_path(pid, raw, BLEEP_MAX_PATH)) return FALSE;
+    return canonical_file_under(raw, inv->root, canonical, BLEEP_MAX_PATH);
 }
 
 static BOOL CALLBACK window_cb(HWND hwnd, LPARAM lp) {
@@ -292,7 +292,7 @@ static BOOL CALLBACK window_cb(HWND hwnd, LPARAM lp) {
     if (!IsWindowVisible(hwnd)) return TRUE;
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    WCHAR canonical[BLEEK_MAX_PATH];
+    WCHAR canonical[BLEEP_MAX_PATH];
     if (!pid_under(inv, pid, canonical)) return TRUE;
     if (!ensure((void **)&inv->wins, &inv->capwins, inv->nwins + 1, sizeof *inv->wins)) {
         inv->failed = 1;
@@ -320,7 +320,7 @@ static void collect_processes(Inventory *inv) {
     PROCESSENTRY32W pe;
     pe.dwSize = sizeof pe;
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
-        WCHAR canonical[BLEEK_MAX_PATH];
+        WCHAR canonical[BLEEP_MAX_PATH];
         if (!pid_under(inv, pe.th32ProcessID, canonical)) continue;
         if (!ensure((void **)&inv->procs, &inv->capprocs, inv->nprocs + 1,
                     sizeof *inv->procs)) {
@@ -329,7 +329,7 @@ static void collect_processes(Inventory *inv) {
         }
         ProcItem *p = &inv->procs[inv->nprocs++];
         p->pid = pe.th32ProcessID;
-        wcscpy_s(p->path, BLEEK_MAX_PATH, canonical);
+        wcscpy_s(p->path, BLEEP_MAX_PATH, canonical);
     }
     CloseHandle(snap);
 }
@@ -382,9 +382,9 @@ static void collect_services(Inventory *inv) {
                                        NULL, image, &cb);
                 if (rc == ERROR_ACCESS_DENIED) { inv->denied = 1; continue; }
                 if (rc != ERROR_SUCCESS) continue;
-                WCHAR exe[BLEEK_MAX_PATH], canonical[BLEEK_MAX_PATH];
-                if (!exe_from_cmd(image, exe, BLEEK_MAX_PATH)) continue;
-                if (!canonical_file_under(exe, inv->root, canonical, BLEEK_MAX_PATH))
+                WCHAR exe[BLEEP_MAX_PATH], canonical[BLEEP_MAX_PATH];
+                if (!exe_from_cmd(image, exe, BLEEP_MAX_PATH)) continue;
+                if (!canonical_file_under(exe, inv->root, canonical, BLEEP_MAX_PATH))
                     continue;
                 if (!ensure((void **)&inv->svcs, &inv->capsvcs, inv->nsvcs + 1,
                             sizeof *inv->svcs)) {
@@ -394,12 +394,12 @@ static void collect_services(Inventory *inv) {
                 SvcItem *item = &inv->svcs[inv->nsvcs++];
                 wcsncpy_s(item->name, 256, s->lpServiceName, _TRUNCATE);
                 wcsncpy_s(item->display, 256, s->lpDisplayName, _TRUNCATE);
-                wcscpy_s(item->path, BLEEK_MAX_PATH, canonical);
+                wcscpy_s(item->path, BLEEP_MAX_PATH, canonical);
             }
             free(buf);
             break;
         }
-        if (GetLastError() != ERROR_MORE_DATA || bytes >= BLEEK_MAX_SERVICES * sizeof *buf) {
+        if (GetLastError() != ERROR_MORE_DATA || bytes >= BLEEP_MAX_SERVICES * sizeof *buf) {
             inv->failed = 1;
             free(buf);
             break;
@@ -427,7 +427,7 @@ static void inspect_task(Inventory *inv, IRegisteredTask *reg, const WCHAR *fold
         if (SUCCEEDED(ITaskDefinition_get_Actions(def, &actions)) && actions) {
             LONG count = 0;
             if (SUCCEEDED(IActionCollection_get_Count(actions, &count))) {
-                for (LONG i = 0; i < count && inv->ntasks < BLEEK_MAX_TASKS; ++i) {
+                for (LONG i = 0; i < count && inv->ntasks < BLEEP_MAX_TASKS; ++i) {
                     IAction *action = NULL;
                     if (FAILED(IActionCollection_get_Item(actions, i + 1, &action)) ||
                         !action) continue;
@@ -436,15 +436,15 @@ static void inspect_task(Inventory *inv, IRegisteredTask *reg, const WCHAR *fold
                                                          (void **)&exec)) && exec) {
                         BSTR path = NULL;
                         if (SUCCEEDED(IExecAction_get_Path(exec, &path)) && path) {
-                            WCHAR canonical[BLEEK_MAX_PATH];
+                            WCHAR canonical[BLEEP_MAX_PATH];
                             if (canonical_file_under(path, inv->root, canonical,
-                                                     BLEEK_MAX_PATH)) {
+                                                     BLEEP_MAX_PATH)) {
                                 if (ensure((void **)&inv->tasks, &inv->captasks,
                                            inv->ntasks + 1, sizeof *inv->tasks)) {
                                     TaskItem *t = &inv->tasks[inv->ntasks++];
                                     wcscpy_s(t->folder, 280, folder);
                                     wcsncpy_s(t->name, 280, name, _TRUNCATE);
-                                    wcscpy_s(t->path, BLEEK_MAX_PATH, canonical);
+                                    wcscpy_s(t->path, BLEEP_MAX_PATH, canonical);
                                 } else inv->failed = 1;
                             }
                             SysFreeString(path);
@@ -462,7 +462,7 @@ static void inspect_task(Inventory *inv, IRegisteredTask *reg, const WCHAR *fold
 }
 
 static void scan_task_folder(Inventory *inv, ITaskFolder *folder, int depth) {
-    if (depth > BLEEK_MAX_DEPTH || inv->ntasks >= BLEEK_MAX_TASKS) return;
+    if (depth > BLEEP_MAX_DEPTH || inv->ntasks >= BLEEP_MAX_TASKS) return;
     BSTR fpath = NULL;
     if (FAILED(ITaskFolder_get_Path(folder, &fpath)) || !fpath) {
         inv->failed = 1;
@@ -480,7 +480,7 @@ static void scan_task_folder(Inventory *inv, ITaskFolder *folder, int depth) {
     } else if (SUCCEEDED(hr)) {
         LONG count = 0;
         if (SUCCEEDED(IRegisteredTaskCollection_get_Count(tasks, &count))) {
-            for (LONG i = 0; i < count && inv->ntasks < BLEEK_MAX_TASKS; ++i) {
+            for (LONG i = 0; i < count && inv->ntasks < BLEEP_MAX_TASKS; ++i) {
                 IRegisteredTask *reg = NULL;
                 if (SUCCEEDED(IRegisteredTaskCollection_get_Item(tasks, var_i4(i + 1), &reg)) && reg) {
                     inspect_task(inv, reg, folder_name);
@@ -490,7 +490,7 @@ static void scan_task_folder(Inventory *inv, ITaskFolder *folder, int depth) {
         }
         IRegisteredTaskCollection_Release(tasks);
     }
-    if (depth >= BLEEK_MAX_DEPTH || inv->ntasks >= BLEEK_MAX_TASKS) return;
+    if (depth >= BLEEP_MAX_DEPTH || inv->ntasks >= BLEEP_MAX_TASKS) return;
     ITaskFolderCollection *subs = NULL;
     hr = ITaskFolder_GetFolders(folder, TASK_ENUM_HIDDEN, &subs);
     if (hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)) {
@@ -498,7 +498,7 @@ static void scan_task_folder(Inventory *inv, ITaskFolder *folder, int depth) {
     } else if (SUCCEEDED(hr)) {
         LONG count = 0;
         if (SUCCEEDED(ITaskFolderCollection_get_Count(subs, &count))) {
-            for (LONG i = 0; i < count && inv->ntasks < BLEEK_MAX_TASKS; ++i) {
+            for (LONG i = 0; i < count && inv->ntasks < BLEEP_MAX_TASKS; ++i) {
                 ITaskFolder *sub = NULL;
                 if (SUCCEEDED(ITaskFolderCollection_get_Item(subs, var_i4(i + 1),
                                                              &sub)) && sub) {
@@ -517,7 +517,7 @@ static void scan_task_folder(Inventory *inv, ITaskFolder *folder, int depth) {
  * down, access denied), listing tasks must not poison the whole blocker
  * inventory: enumerate the TaskCache tree instead and match each task's
  * exec command from its task XML under %WINDIR%\System32\Tasks. The
- * fallback only lists; deletion stays gated on com_ok in bleek_blockers. */
+ * fallback only lists; deletion stays gated on com_ok in bleep_blockers. */
 
 #define TASKCACHE_TREE \
     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree"
@@ -561,9 +561,9 @@ static BOOL task_xml_command(const WCHAR *xml_path, WCHAR *out, DWORD cap) {
         }
     }
     if (wcschr(out, L'%')) {
-        WCHAR exp[BLEEK_MAX_PATH];
-        DWORD n = ExpandEnvironmentStringsW(out, exp, BLEEK_MAX_PATH);
-        if (!n || n >= BLEEK_MAX_PATH) return FALSE;
+        WCHAR exp[BLEEP_MAX_PATH];
+        DWORD n = ExpandEnvironmentStringsW(out, exp, BLEEP_MAX_PATH);
+        if (!n || n >= BLEEP_MAX_PATH) return FALSE;
         wcscpy_s(out, cap, exp);
     }
     return out[0] != 0;
@@ -572,7 +572,7 @@ static BOOL task_xml_command(const WCHAR *xml_path, WCHAR *out, DWORD cap) {
 static void taskcache_walk(Inventory *inv, HKEY parent, const WCHAR *rel,
                            int depth, int *seen) {
     if (depth > TASKCACHE_MAX_DEPTH || *seen >= TASKCACHE_MAX_SEEN ||
-        inv->ntasks >= BLEEK_MAX_TASKS) return;
+        inv->ntasks >= BLEEP_MAX_TASKS) return;
     WCHAR name[256];
     for (DWORD i = 0;; ++i) {
         DWORD n = 256;
@@ -582,13 +582,13 @@ static void taskcache_walk(Inventory *inv, HKEY parent, const WCHAR *rel,
         HKEY child = NULL;
         if (RegOpenKeyExW(parent, name, 0, KEY_READ, &child) != ERROR_SUCCESS)
             continue;
-        WCHAR child_rel[BLEEK_MAX_PATH];
+        WCHAR child_rel[BLEEP_MAX_PATH];
         if (rel[0]) {
-            if (wcslen(rel) + wcslen(name) + 2 >= BLEEK_MAX_PATH) { RegCloseKey(child); continue; }
-            swprintf(child_rel, BLEEK_MAX_PATH, L"%ls\\%ls", rel, name);
+            if (wcslen(rel) + wcslen(name) + 2 >= BLEEP_MAX_PATH) { RegCloseKey(child); continue; }
+            swprintf(child_rel, BLEEP_MAX_PATH, L"%ls\\%ls", rel, name);
         } else {
-            if (wcslen(name) >= BLEEK_MAX_PATH) { RegCloseKey(child); continue; }
-            wcscpy_s(child_rel, BLEEK_MAX_PATH, name);
+            if (wcslen(name) >= BLEEP_MAX_PATH) { RegCloseKey(child); continue; }
+            wcscpy_s(child_rel, BLEEP_MAX_PATH, name);
         }
         /* Task leaves carry an "Id" value (REG_SZ GUID on current Windows,
            formerly REG_BINARY); folders do not. Size-only query because the
@@ -600,15 +600,15 @@ static void taskcache_walk(Inventory *inv, HKEY parent, const WCHAR *rel,
             WCHAR tasks_root[MAX_PATH];
             if (GetWindowsDirectoryW(tasks_root, MAX_PATH) &&
                 wcslen(tasks_root) + wcslen(L"\\System32\\Tasks\\") +
-                    wcslen(child_rel) + 1 < BLEEK_MAX_PATH) {
-                WCHAR xml_path[BLEEK_MAX_PATH];
-                swprintf(xml_path, BLEEK_MAX_PATH, L"%ls\\System32\\Tasks\\%ls",
+                    wcslen(child_rel) + 1 < BLEEP_MAX_PATH) {
+                WCHAR xml_path[BLEEP_MAX_PATH];
+                swprintf(xml_path, BLEEP_MAX_PATH, L"%ls\\System32\\Tasks\\%ls",
                          tasks_root, child_rel);
-                WCHAR cmd[BLEEK_MAX_PATH];
-                if (task_xml_command(xml_path, cmd, BLEEK_MAX_PATH)) {
-                    WCHAR canonical[BLEEK_MAX_PATH];
+                WCHAR cmd[BLEEP_MAX_PATH];
+                if (task_xml_command(xml_path, cmd, BLEEP_MAX_PATH)) {
+                    WCHAR canonical[BLEEP_MAX_PATH];
                     if (canonical_file_under(cmd, inv->root, canonical,
-                                             BLEEK_MAX_PATH)) {
+                                             BLEEP_MAX_PATH)) {
                         if (ensure((void **)&inv->tasks, &inv->captasks,
                                    inv->ntasks + 1, sizeof *inv->tasks)) {
                             TaskItem *t = &inv->tasks[inv->ntasks++];
@@ -622,7 +622,7 @@ static void taskcache_walk(Inventory *inv, HKEY parent, const WCHAR *rel,
                                 wcscpy_s(t->folder, 280, L"\\");
                                 wcsncpy_s(t->name, 280, child_rel, _TRUNCATE);
                             }
-                            wcscpy_s(t->path, BLEEK_MAX_PATH, canonical);
+                            wcscpy_s(t->path, BLEEP_MAX_PATH, canonical);
                         } else inv->failed = 1;
                     }
                 }
@@ -631,7 +631,7 @@ static void taskcache_walk(Inventory *inv, HKEY parent, const WCHAR *rel,
             taskcache_walk(inv, child, child_rel, depth + 1, seen);
         }
         RegCloseKey(child);
-        if (inv->ntasks >= BLEEK_MAX_TASKS) break;
+        if (inv->ntasks >= BLEEP_MAX_TASKS) break;
     }
 }
 
@@ -683,7 +683,7 @@ static void collect_all(Inventory *inv, TaskCom *com, const WCHAR *root) {
     memset(com, 0, sizeof *com);
     /* Every matcher canonicalizes candidates under inv->root; without this
        the validated folder never reaches them and nothing ever matches. */
-    wcscpy_s(inv->root, BLEEK_MAX_PATH, root);
+    wcscpy_s(inv->root, BLEEP_MAX_PATH, root);
     collect_windows(inv);
     collect_processes(inv);
     collect_services(inv);
@@ -714,7 +714,7 @@ static int signal_windows(Inventory *inv, unsigned *flags) {
         DWORD rc = SendMessageTimeoutW(inv->wins[i].hwnd, WM_CLOSE, 0, 0,
                                        SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
                                        1000, &res);
-        if (rc) { ++ok; *flags |= BLEEK_F_WINDOWS; }
+        if (rc) { ++ok; *flags |= BLEEP_F_WINDOWS; }
         else if (GetLastError() == ERROR_ACCESS_DENIED) inv->denied = 1;
     }
     return ok;
@@ -732,12 +732,12 @@ static void stop_services(Inventory *inv, SC_HANDLE scm, unsigned *flags, int *o
         SERVICE_STATUS status;
         if (ControlService(svc, SERVICE_CONTROL_STOP, &status)) {
             ++*ok;
-            *flags |= BLEEK_F_SERVICES;
+            *flags |= BLEEP_F_SERVICES;
         } else {
             DWORD err = GetLastError();
             if (err == ERROR_SERVICE_NOT_ACTIVE) {
                 ++*ok;
-                *flags |= BLEEK_F_SERVICES;
+                *flags |= BLEEP_F_SERVICES;
             } else if (err == ERROR_ACCESS_DENIED) inv->denied = 1;
             else inv->failed = 1;
         }
@@ -751,7 +751,7 @@ static void stop_services(Inventory *inv, SC_HANDLE scm, unsigned *flags, int *o
             }
             if (DeleteService(svc)) {
                 ++*ok;
-                *flags |= BLEEK_F_DEL_SVCS;
+                *flags |= BLEEP_F_DEL_SVCS;
             } else if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
                 if (GetLastError() == ERROR_ACCESS_DENIED) inv->denied = 1;
                 else inv->failed = 1;
@@ -780,7 +780,7 @@ static void terminate_processes(Inventory *inv, unsigned *flags, int *ok) {
         if (code != STILL_ACTIVE) { CloseHandle(h); continue; }
         if (TerminateProcess(h, 1)) {
             ++*ok;
-            *flags |= BLEEK_F_PROCESSES;
+            *flags |= BLEEP_F_PROCESSES;
         } else if (GetLastError() != ERROR_INVALID_HANDLE) {
             if (GetLastError() == ERROR_ACCESS_DENIED) inv->denied = 1;
             else inv->failed = 1;
@@ -802,7 +802,7 @@ static void delete_tasks(Inventory *inv, TaskCom *com, unsigned *flags, int *ok)
         hr = ITaskFolder_DeleteTask(folder, inv->tasks[i].name, 0);
         if (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
             ++*ok;
-            *flags |= BLEEK_F_DEL_TASKS;
+            *flags |= BLEEP_F_DEL_TASKS;
         } else if (hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)) {
             inv->denied = 1;
         } else inv->failed = 1;
@@ -812,9 +812,9 @@ static void delete_tasks(Inventory *inv, TaskCom *com, unsigned *flags, int *ok)
 
 /* ---------- exported API ---------- */
 
-int bleek_blockers(const wchar_t *folder, int apply) {
-    WCHAR root[BLEEK_MAX_PATH];
-    if (apply < 0 || apply > 3 || validate_folder(folder, root, BLEEK_MAX_PATH))
+int bleep_blockers(const wchar_t *folder, int apply) {
+    WCHAR root[BLEEP_MAX_PATH];
+    if (apply < 0 || apply > 3 || validate_folder(folder, root, BLEEP_MAX_PATH))
         return -1;
     Inventory inv;
     TaskCom com;
@@ -861,9 +861,9 @@ static void tb_num(TextBuf *tb, int n) {
     tb_add(tb, tmp);
 }
 
-int bleek_blockers_report(const wchar_t *folder, wchar_t *out, DWORD cap) {
-    WCHAR root[BLEEK_MAX_PATH];
-    if (validate_folder(folder, root, BLEEK_MAX_PATH)) return -1;
+int bleep_blockers_report(const wchar_t *folder, wchar_t *out, DWORD cap) {
+    WCHAR root[BLEEP_MAX_PATH];
+    if (validate_folder(folder, root, BLEEP_MAX_PATH)) return -1;
     if (out && cap) out[0] = 0;
     Inventory inv;
     TaskCom com;

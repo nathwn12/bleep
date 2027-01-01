@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 /// ANSI crimson-on-black palette. All escape sequences are optional; strip_ansi removes them.
 pub const RESET: str = "\x1b[0m"

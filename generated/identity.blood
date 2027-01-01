@@ -1,16 +1,16 @@
-// GENERATED from bleek.conf by sync-config.ps1 -- do not edit.
-namespace bleek
+// GENERATED from bleep.conf by sync-config.ps1 -- do not edit.
+namespace bleep
 
-pub const NAME: str = "bleek"
-pub const DISPLAY: str = "Bleek"
+pub const NAME: str = "bleep"
+pub const DISPLAY: str = "Bleep"
 pub const VERSION: str = "0.1.0"
 pub const PUBLISHER: str = "nathwn12"
-pub const DESCRIPTION: str = "Bleek uninstaller"
+pub const DESCRIPTION: str = "Bleep uninstaller"
 pub const APP_ID: str = "23D82AF3-F962-431C-9266-22AC35F17256"
-pub const REG_KEY: str = "Software\\Bleek"
-pub const REG_ROOT: str = "Software\\Bleek\\"
-pub const MUTEX: str = "BleekSingleInstance"
-pub const GUI_EXE: str = "bleek.exe"
-pub const CLI_EXE: str = "bleek-cli.exe"
-pub const ICON: str = "assets/bleek.ico"
+pub const REG_KEY: str = "Software\\Bleep"
+pub const REG_ROOT: str = "Software\\Bleep\\"
+pub const MUTEX: str = "BleepSingleInstance"
+pub const GUI_EXE: str = "bleep.exe"
+pub const CLI_EXE: str = "bleep-cli.exe"
+pub const ICON: str = "assets/bleep.ico"
 pub const SUPPORT: str = "Windows 10/11 x64"

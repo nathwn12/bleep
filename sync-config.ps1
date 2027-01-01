@@ -1,11 +1,11 @@
-# Regenerate all identity constants from bleek.conf (single source of truth).
+# Regenerate all identity constants from bleep.conf (single source of truth).
 # No version, brand, registry key, AppId or executable name is hardcoded in
 # source, build scripts or installer scripts.
 param([string]$Root = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
-$c = Get-Content (Join-Path $Root 'bleek.conf') -Raw | ConvertFrom-Json
+$c = Get-Content (Join-Path $Root 'bleep.conf') -Raw | ConvertFrom-Json
 foreach ($k in @('name','display','version','publisher','description','app_id','registry_key','mutex','gui_exe','cli_exe','icon','support','min_os','arch')) {
-    if (-not $c.$k) { throw "bleek.conf missing $k" }
+    if (-not $c.$k) { throw "bleep.conf missing $k" }
 }
 $verParts = $c.version.Split('.')
 if ($verParts.Length -ne 3) { throw 'version must be MAJOR.MINOR.PATCH' }
@@ -24,8 +24,8 @@ function QE([string]$s) { $s.Replace('"', '""') }
 
 # Blood constants
 $blood = @"
-// GENERATED from bleek.conf by sync-config.ps1 -- do not edit.
-namespace bleek
+// GENERATED from bleep.conf by sync-config.ps1 -- do not edit.
+namespace bleep
 
 pub const NAME: str = "$(Esc $c.name)"
 pub const DISPLAY: str = "$(Esc $c.display)"
@@ -47,35 +47,35 @@ Utf8NoBom (Join-Path $gen 'identity.blood') $blood
 $hk = $c.registry_key.Replace('\', '\\')
 $hkx = $hk + '\\'
 $cHeader = @"
-/* GENERATED from bleek.conf by sync-config.ps1 -- do not edit. */
-#ifndef BLEEK_IDENTITY_H
-#define BLEEK_IDENTITY_H
-#define BLEEK_NAME "$(QE $c.name)"
-#define BLEEK_NAME_W L"$(QE $c.name)"
-#define BLEEK_DISPLAY "$(QE $c.display)"
-#define BLEEK_DISPLAY_W L"$(QE $c.display)"
-#define BLEEK_VERSION "$(QE $c.version)"
-#define BLEEK_VERSION_W L"$(QE $c.version)"
-#define BLEEK_PUBLISHER "$(QE $c.publisher)"
-#define BLEEK_PUBLISHER_W L"$(QE $c.publisher)"
-#define BLEEK_APP_ID "$(QE $c.app_id)"
-#define BLEEK_APP_ID_W L"$(QE $c.app_id)"
-#define BLEEK_REG_KEY "$(QE $c.registry_key)"
-#define BLEEK_REG_KEY_W L"$(QE $hk)"
-#define BLEEK_REG_PREFIX_W L"$(QE $hkx)"
-#define BLEEK_MUTEX "$(QE $c.mutex)"
-#define BLEEK_MUTEX_W L"$(QE $c.mutex)"
-#define BLEEK_GUI_EXE "$(QE $c.gui_exe)"
-#define BLEEK_GUI_EXE_W L"$(QE $c.gui_exe)"
-#define BLEEK_CLI_EXE "$(QE $c.cli_exe)"
-#define BLEEK_CLI_EXE_W L"$(QE $c.cli_exe)"
-#define BLEEK_MIN_OS "$(QE $c.min_os)"
-#define BLEEK_MIN_OS_W L"$(QE $c.min_os)"
-#define BLEEK_ICON "$(QE $c.icon)"
-#define BLEEK_SUPPORT "$(QE $c.support)"
-#define BLEEK_SUPPORT_W L"$(QE $c.support)"
-#define BLEEK_RECOVERY_KEY_W L"$(QE $hk)\\Recovery"
-#define BLEEK_RESTART_KEY_W L"$(QE $hk)\\RestartChecks"
+/* GENERATED from bleep.conf by sync-config.ps1 -- do not edit. */
+#ifndef BLEEP_IDENTITY_H
+#define BLEEP_IDENTITY_H
+#define BLEEP_NAME "$(QE $c.name)"
+#define BLEEP_NAME_W L"$(QE $c.name)"
+#define BLEEP_DISPLAY "$(QE $c.display)"
+#define BLEEP_DISPLAY_W L"$(QE $c.display)"
+#define BLEEP_VERSION "$(QE $c.version)"
+#define BLEEP_VERSION_W L"$(QE $c.version)"
+#define BLEEP_PUBLISHER "$(QE $c.publisher)"
+#define BLEEP_PUBLISHER_W L"$(QE $c.publisher)"
+#define BLEEP_APP_ID "$(QE $c.app_id)"
+#define BLEEP_APP_ID_W L"$(QE $c.app_id)"
+#define BLEEP_REG_KEY "$(QE $c.registry_key)"
+#define BLEEP_REG_KEY_W L"$(QE $hk)"
+#define BLEEP_REG_PREFIX_W L"$(QE $hkx)"
+#define BLEEP_MUTEX "$(QE $c.mutex)"
+#define BLEEP_MUTEX_W L"$(QE $c.mutex)"
+#define BLEEP_GUI_EXE "$(QE $c.gui_exe)"
+#define BLEEP_GUI_EXE_W L"$(QE $c.gui_exe)"
+#define BLEEP_CLI_EXE "$(QE $c.cli_exe)"
+#define BLEEP_CLI_EXE_W L"$(QE $c.cli_exe)"
+#define BLEEP_MIN_OS "$(QE $c.min_os)"
+#define BLEEP_MIN_OS_W L"$(QE $c.min_os)"
+#define BLEEP_ICON "$(QE $c.icon)"
+#define BLEEP_SUPPORT "$(QE $c.support)"
+#define BLEEP_SUPPORT_W L"$(QE $c.support)"
+#define BLEEP_RECOVERY_KEY_W L"$(QE $hk)\\Recovery"
+#define BLEEP_RESTART_KEY_W L"$(QE $hk)\\RestartChecks"
 #endif
 "@
 # Root copy so `#include "identity.h"` resolves from the C source directory.
@@ -85,9 +85,9 @@ Utf8NoBom (Join-Path $Root 'identity.h') $cHeader
 # Native asset embed directive (config-driven icon path; quoted #embed resolves
 # relative to the including header, so the root copy matches caption.c).
 $iconEmbed = @"
-/* GENERATED from bleek.conf by sync-config.ps1 -- do not edit. */
-#ifndef BLEEK_ICON_EMBED_H
-#define BLEEK_ICON_EMBED_H
+/* GENERATED from bleep.conf by sync-config.ps1 -- do not edit. */
+#ifndef BLEEP_ICON_EMBED_H
+#define BLEEP_ICON_EMBED_H
 #embed "$(QE $c.icon)"
 #endif
 "@
@@ -98,7 +98,7 @@ Utf8NoBom (Join-Path $Root 'icon_embed.h') $iconEmbed
 # Inno resolves [Setup] icon paths relative to the main .iss file (installer/).
 $iconRel = if ($c.icon -match '^([A-Za-z]:\\|\\\\|\.\.\\)') { $c.icon.Replace('/', '\') } else { '..\' + $c.icon.Replace('/', '\') }
 $iss = @"
-; GENERATED from bleek.conf by sync-config.ps1 -- do not edit.
+; GENERATED from bleep.conf by sync-config.ps1 -- do not edit.
 #define SetupIcon "$(QE $iconRel)"
 #define AppName "$(QE $c.display)"
 #define AppVersion "$(QE $c.version)"
@@ -115,7 +115,7 @@ $iss = @"
 "@
 Utf8NoBom (Join-Path $gen 'installer.inc.iss') $iss
 
-# Package manifest identity sync from bleek.conf (single source of truth)
+# Package manifest identity sync from bleep.conf (single source of truth)
 function SubOnce([string]$text, [string]$pattern, [string]$value) {
     return ([regex]::new($pattern)).Replace($text, $value.Replace('$', '$$'), 1)
 }

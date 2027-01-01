@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 // Contract checks for the native chrome, themed panels, window geometry and
 // cross-language data formats. These read the repository files directly.
@@ -130,10 +130,10 @@ test "locker-kill denylist and empty-shell endgame stay guarded (pinning test)" 
             "services.exe", "lsass.exe", "svchost.exe", "explorer.exe"] {
             assert trace.contains(name)
         }
-        assert trace.contains("BLEEK_GUI_EXE_W")
+        assert trace.contains("BLEEP_GUI_EXE_W")
         let identity = read_repo_file("identity.h")?
-        assert identity.contains("#define BLEEK_GUI_EXE_W L\"bleek.exe\"")
-        // Rm is a locker oracle loaded dynamically; bleek never asks Rm
+        assert identity.contains("#define BLEEP_GUI_EXE_W L\"bleep.exe\"")
+        // Rm is a locker oracle loaded dynamically; bleep never asks Rm
         // itself to shut anything down.
         assert trace.contains("rstrtmgr.dll")
         assert trace.contains("LOAD_LIBRARY_SEARCH_SYSTEM32")
@@ -146,7 +146,7 @@ test "locker-kill denylist and empty-shell endgame stay guarded (pinning test)" 
         assert trace.contains("QueryFullProcessImageNameW")
         // Empty-shell endgame: one schedule attempt through the existing
         // owned-path gate, empty shells only (no direct boot-queue writes).
-        assert trace.contains("bleek_schedule_delete(root, 1)")
+        assert trace.contains("bleep_schedule_delete(root, 1)")
         assert !trace.contains("PendingFileRenameOperations")
         // Shared install folders are refused outright, never recycled
         // or content-cleaned (mirrors the schedule-delete shared gate).
@@ -183,21 +183,21 @@ test "Store TSV header and row format agree on 13 columns" {
 test "creation-policy transient deletes and parent sweeps stay wired (pinning test)" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
         let trace = read_repo_file("trace.c")?
-        assert trace.contains("sweep_empty_bleek_parents")
-        assert trace.contains("path_under_bleek_cache")
+        assert trace.contains("sweep_empty_bleep_parents")
+        assert trace.contains("path_under_bleep_cache")
         let cleanup = read_repo_file("cleanup.c")?
-        assert cleanup.contains("sweep_bleek_parents")
+        assert cleanup.contains("sweep_bleep_parents")
         assert cleanup.contains("delete_key_if_empty")
-        assert cleanup.contains("bleek_dscan_cancel")
+        assert cleanup.contains("bleep_dscan_cancel")
         let owned = read_repo_file("owned.c")?
         assert owned.contains("sweep_owned_parents")
         assert owned.contains("RegDeleteKeyW(HKEY_CURRENT_USER, subkey)")
         let caption = read_repo_file("caption.c")?
         assert caption.contains("sweep_dead_assets")
-        assert caption.contains("BLEEK_NAME_W L\"-%lu-")
+        assert caption.contains("BLEEP_NAME_W L\"-%lu-")
         let identity = read_repo_file("identity.h")?
-        assert identity.contains("#define BLEEK_NAME_W L\"bleek\"")
-        assert caption.contains("bleek-dscan-")
+        assert identity.contains("#define BLEEP_NAME_W L\"bleep\"")
+        assert caption.contains("bleep-dscan-")
         let store = read_repo_file("store.c")?
         assert store.contains("sweep_dead_store_files")
         let depth = read_repo_file("ui_depth.blood")?
@@ -208,7 +208,7 @@ test "creation-policy transient deletes and parent sweeps stay wired (pinning te
         let scan = read_repo_file("scan.blood")?
         // No inventory cache (warm reuse measured slower than live reads);
         // only the legacy-file sweep keeps the old cache path.
-        assert !scan.contains("BLEEKCACHE")
+        assert !scan.contains("BLEEPCACHE")
         assert !scan.contains("cache_lookup")
         assert scan.contains("sweep_legacy_cache")
     }
@@ -259,7 +259,7 @@ test "documentation capture carve-out stays bounded (pinning test)" {
         assert ui.contains("WinNativeSys.info_capture(")
         let native = read_repo_file("native_chrome.blood")?
         assert native.contains("fn info_capture(")
-        assert native.contains("= \"bleek_panel_capture\"")
+        assert native.contains("= \"bleep_panel_capture\"")
     }
 }
 

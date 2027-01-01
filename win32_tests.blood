@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 test "utf16 round trip" {
     let w = wide("Crimson Sweep")

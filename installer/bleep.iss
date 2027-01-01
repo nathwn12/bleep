@@ -2,8 +2,8 @@
 
 ; GENERATED identity values come from ..\generated\installer.inc.iss.
 ; Build (never run the produced setup interactively in CI):
-;   ISCC /DPayloadDir=<dir with gui/cli exe> installer\bleek.iss
-;   ISCC /DPayloadDir=.. /O<temp-out> installer\bleek.iss
+;   ISCC /DPayloadDir=<dir with gui/cli exe> installer\bleep.iss
+;   ISCC /DPayloadDir=.. /O<temp-out> installer\bleep.iss
 ; Optional override: /DSetupIconFile=<path to .ico>
 ;
 ; Windows 10/11 x64 only; identity values are never hardcoded here.

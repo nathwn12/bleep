@@ -1,8 +1,8 @@
 Package {
-    name: "bleek"
+    name: "bleep"
     version: "0.1.0"
-    entry: "bleek.main"
-    windows: Windows { icon: "assets/bleek.ico", product: "Bleek", description: "Bleek uninstaller" }
+    entry: "bleep.main"
+    windows: Windows { icon: "assets/bleep.ico", product: "Bleep", description: "Bleep uninstaller" }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -43,26 +43,26 @@ Package {
             "GetWindowLongPtrW",
             "SetWindowLongPtrW",
             "SetWindowPos",
-            "bleek_window",
-            "bleek_supported_os",
-            "bleek_win_build",
-            "bleek_is_moving",
-            "bleek_caption",
-            "bleek_restart_record", "bleek_restart_status", "bleek_vendor_state", "bleek_wait_vendor", "bleek_sleep", "bleek_uninstall", "bleek_uninstall_silent", "bleek_uninstall_quiet", "bleek_portable_remove", "bleek_winget_uninstall", "bleek_undo_tag", "bleek_force", "bleek_resolve_folder", "bleek_purge", "bleek_undo", "bleek_access", "bleek_removed",
-            "bleek_save_path",
-            "bleek_asset",
-            "bleek_panel",
-            "bleek_cache",
-            "bleek_menu",
-            "bleek_msi", "bleek_msi_result", "bleek_wait_msi", "bleek_owned_scan", "bleek_owned_cleanup", "bleek_blockers", "bleek_blockers_report", "bleek_trace_report", "bleek_clean_trace", "bleek_clean_findings", "bleek_new_guid_tag", "bleek_delete_recovery_tag", "bleek_restore_point", "bleek_store_export", "bleek_store_list", "bleek_store_remove", "bleek_store_remove_start", "bleek_store_remove_status", "bleek_store_start", "bleek_store_status", "bleek_store_path", "ShowWindow", "bleek_dir_size", "bleek_pending_reboot", "bleek_services_for", "bleek_tasks_for", "bleek_force_start", "bleek_force_status", "bleek_dscan_start", "bleek_dscan_status", "bleek_purge_start", "bleek_purge_status", "bleek_uninstall_start", "bleek_uninstall_status", "bleek_uninstall_cancel", "GetExitCodeProcess", "GetExitCodeThread", "GetModuleFileNameW",
-            "bleek_schedule_delete",
-            "bleek_logical_processors", "bleek_total_phys_mb",
-            "bleek_desktop_dir",
-            "bleek_pref",
-            "bleek_preference",
-            "bleek_dscan_cancel",
+            "bleep_window",
+            "bleep_supported_os",
+            "bleep_win_build",
+            "bleep_is_moving",
+            "bleep_caption",
+            "bleep_restart_record", "bleep_restart_status", "bleep_vendor_state", "bleep_wait_vendor", "bleep_sleep", "bleep_uninstall", "bleep_uninstall_silent", "bleep_uninstall_quiet", "bleep_portable_remove", "bleep_winget_uninstall", "bleep_undo_tag", "bleep_force", "bleep_resolve_folder", "bleep_purge", "bleep_undo", "bleep_access", "bleep_removed",
+            "bleep_save_path",
+            "bleep_asset",
+            "bleep_panel",
+            "bleep_cache",
+            "bleep_menu",
+            "bleep_msi", "bleep_msi_result", "bleep_wait_msi", "bleep_owned_scan", "bleep_owned_cleanup", "bleep_blockers", "bleep_blockers_report", "bleep_trace_report", "bleep_clean_trace", "bleep_clean_findings", "bleep_new_guid_tag", "bleep_delete_recovery_tag", "bleep_restore_point", "bleep_store_export", "bleep_store_list", "bleep_store_remove", "bleep_store_remove_start", "bleep_store_remove_status", "bleep_store_start", "bleep_store_status", "bleep_store_path", "ShowWindow", "bleep_dir_size", "bleep_pending_reboot", "bleep_services_for", "bleep_tasks_for", "bleep_force_start", "bleep_force_status", "bleep_dscan_start", "bleep_dscan_status", "bleep_purge_start", "bleep_purge_status", "bleep_uninstall_start", "bleep_uninstall_status", "bleep_uninstall_cancel", "GetExitCodeProcess", "GetExitCodeThread", "GetModuleFileNameW",
+            "bleep_schedule_delete",
+            "bleep_logical_processors", "bleep_total_phys_mb",
+            "bleep_desktop_dir",
+            "bleep_pref",
+            "bleep_preference",
+            "bleep_dscan_cancel",
             "MoveFileExW",
-            "bleek_registry", "bleek_folder",
+            "bleep_registry", "bleep_folder",
             "GetActiveWindow",
             "GetCursorPos",
             "IsWindow",
@@ -76,9 +76,9 @@ Package {
             "CreateCompatibleDC",
             "DeleteDC",
             "DeleteObject",
-            "bleek_panel_capture",
-            "bleek_capture_window",
-            "bleek_fixture_icons", "bleek_fixture_icons_cleanup"
+            "bleep_panel_capture",
+            "bleep_capture_window",
+            "bleep_fixture_icons", "bleep_fixture_icons_cleanup"
         ]
         windows: Link {
             c_sources: ["osguard.c", "caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c", "capture.c", "fixture_icons.c"]

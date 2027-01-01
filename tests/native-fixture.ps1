@@ -1,11 +1,11 @@
-# Native fixture matrix for bleek gap-closure. Drives bleek-cli.exe force-batch /
+# Native fixture matrix for bleep gap-closure. Drives bleep-cli.exe force-batch /
 # purge / schedule-delete against temp HKCU ARP keys + temp folders.
 # Run: pwsh -File tests/native-fixture.ps1
-# BLEEK_CLI overrides the CLI exe; BLEEK_FIXTURE_ROOT overrides the temp fixture root
-# (default: <TEMP>\bleek-native-fixture).
+# BLEEP_CLI overrides the CLI exe; BLEEP_FIXTURE_ROOT overrides the temp fixture root
+# (default: <TEMP>\bleep-native-fixture).
 $ErrorActionPreference = 'Continue'
-$Root = if ($env:BLEEK_FIXTURE_ROOT) { $env:BLEEK_FIXTURE_ROOT } else { Join-Path $env:TEMP 'bleek-native-fixture' }
-$Cli = if ($env:BLEEK_CLI) { $env:BLEEK_CLI } else { Join-Path $PSScriptRoot '..\bleek-cli.exe' }
+$Root = if ($env:BLEEP_FIXTURE_ROOT) { $env:BLEEP_FIXTURE_ROOT } else { Join-Path $env:TEMP 'bleep-native-fixture' }
+$Cli = if ($env:BLEEP_CLI) { $env:BLEEP_CLI } else { Join-Path $PSScriptRoot '..\bleep-cli.exe' }
 $results = @()
 function Check($name, $ok, $evidence) {
     $script:results += [pscustomobject]@{ Name = $name; Pass = [bool]$ok; Evidence = $evidence }
@@ -31,7 +31,7 @@ function Setup-App($name, $folder, $arpLeaf, $locMode, $uninstMode, $wow) {
     Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -Force $key | Out-Null
     New-ItemProperty $key -Name DisplayName -Value $name -PropertyType String -Force | Out-Null
-    New-ItemProperty $key -Name Publisher -Value 'BleekFixture' -PropertyType String -Force | Out-Null
+    New-ItemProperty $key -Name Publisher -Value 'BleepFixture' -PropertyType String -Force | Out-Null
     New-ItemProperty $key -Name DisplayVersion -Value '1.0' -PropertyType String -Force | Out-Null
     if ($locMode -eq 'set') { New-ItemProperty $key -Name InstallLocation -Value "$folder\" -PropertyType String -Force | Out-Null }
     elseif ($locMode -eq 'blank') { New-ItemProperty $key -Name InstallLocation -Value '' -PropertyType String -Force | Out-Null }
@@ -51,12 +51,12 @@ function Teardown-App($fx) {
     Remove-Item $fx.Key -Recurse -Force -ErrorAction SilentlyContinue
     Clear-Ro $fx.Folder
     Remove-Item $fx.Folder -Recurse -Force -ErrorAction SilentlyContinue
-    Get-ChildItem (Split-Path $fx.Folder) -Directory -Filter "$(Split-Path $fx.Folder -Leaf).bleek-*" -ErrorAction SilentlyContinue | ForEach-Object { Clear-Ro $_.FullName; Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    Get-ChildItem (Split-Path $fx.Folder) -Directory -Filter "$(Split-Path $fx.Folder -Leaf).bleep-*" -ErrorAction SilentlyContinue | ForEach-Object { Clear-Ro $_.FullName; Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 }
 New-Item -ItemType Directory -Force $Root | Out-Null
 
 # 1 blank-location quoted uninstaller: scan gate + native both resolve via icon/uninstaller
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'blank' 'quoted' $false
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'blank' 'quoted' $false
 NoIcon $fx
 $r = Invoke-Cli @('--batch', 'DummyApp', '--force-batch', '--yes')
 Check '1 blank-loc quoted force exit0 removed' ($r.Code -eq 0 -and $r.Text -match 'removed') "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
@@ -64,7 +64,7 @@ Check '1 folder+ARP gone' (-not (Test-Path $fx.Folder) -and -not (Test-Path $fx.
 Teardown-App $fx
 
 # 2 blank-location UNQUOTED uninstaller (spaces in folder path)
-$fx = Setup-App 'Dummy App' (Join-Path $Root 'Dummy App') 'BleekFixDummySpace' 'blank' 'unquoted' $false
+$fx = Setup-App 'Dummy App' (Join-Path $Root 'Dummy App') 'BleepFixDummySpace' 'blank' 'unquoted' $false
 NoIcon $fx
 $r = Invoke-Cli @('--batch', 'Dummy App', '--force-batch', '--yes')
 Check '2 blank-loc unquoted force exit0 removed' ($r.Code -eq 0 -and $r.Text -match 'removed') "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
@@ -72,23 +72,23 @@ Check '2 folder+ARP gone' (-not (Test-Path $fx.Folder) -and -not (Test-Path $fx.
 Teardown-App $fx
 
 # 3 locked exe: holder opens exe FileShare.None (not a process in folder) -> move fails -19, recovery cleaned, folder intact
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'set' 'quoted' $false
-$recBefore = @(Get-ChildItem 'HKCU:\SOFTWARE\Bleek\Recovery' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName })
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'set' 'quoted' $false
+$recBefore = @(Get-ChildItem 'HKCU:\SOFTWARE\Bleep\Recovery' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName })
 $holder = Start-Process pwsh -ArgumentList @('-NoProfile', '-Command', "`$fs=[IO.File]::Open('$($fx.Exe)',[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None); Start-Sleep 120") -PassThru -WindowStyle Hidden
 Start-Sleep 2
 try {
     $r = Invoke-Cli @('--batch', 'DummyApp', '--force-batch', '--yes')
-    $quar = @(Get-ChildItem $Root -Directory -Filter 'DummyApp.bleek-*' -ErrorAction SilentlyContinue)
-    $recNew = @(Get-ChildItem 'HKCU:\SOFTWARE\Bleek\Recovery' -ErrorAction SilentlyContinue | Where-Object { $recBefore -notcontains $_.PSChildName })
+    $quar = @(Get-ChildItem $Root -Directory -Filter 'DummyApp.bleep-*' -ErrorAction SilentlyContinue)
+    $recNew = @(Get-ChildItem 'HKCU:\SOFTWARE\Bleep\Recovery' -ErrorAction SilentlyContinue | Where-Object { $recBefore -notcontains $_.PSChildName })
     $recOurs = 0
-    foreach ($rk in $recNew) { $v = (Get-ItemProperty $rk.PSPath -ErrorAction SilentlyContinue).BleekQuarantinePath; if ($v -like "$($fx.Folder)*") { $recOurs++ } }
+    foreach ($rk in $recNew) { $v = (Get-ItemProperty $rk.PSPath -ErrorAction SilentlyContinue).BleepQuarantinePath; if ($v -like "$($fx.Folder)*") { $recOurs++ } }
     Check '3 locked exe nonzero -19 failed' ($r.Code -ne 0 -and $r.Text -match 'could not move') "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
     Check '3 recovery cleaned + folder intact' ($quar.Count -eq 0 -and $recOurs -eq 0 -and (Test-Path $fx.Exe) -and (Test-Path $fx.Key)) "quar=$($quar.Count) recOurs=$recOurs exe=$(Test-Path $fx.Exe) arp=$(Test-Path $fx.Key)"
 } finally { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 1 }
 Teardown-App $fx
 
 # 4 running process in folder -> -27, no kill
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'set' 'quoted' $false
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'set' 'quoted' $false
 $proc = Start-Process $fx.Exe -ArgumentList '-t 127.0.0.1' -PassThru -WindowStyle Hidden
 Start-Sleep 1
 try {
@@ -99,26 +99,26 @@ try {
 Teardown-App $fx
 
 # 5 read-only files inside quarantined folder: force + purge must succeed
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'set' 'quoted' $false
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'set' 'quoted' $false
 $ro = Join-Path $fx.Folder 'readonly.txt'; Set-Content $ro 'ro' -Encoding Ascii; (Get-Item $ro).IsReadOnly = $true
 $r = Invoke-Cli @('--batch', 'DummyApp', '--force-batch', '--yes')
-$quar = @(Get-ChildItem $Root -Directory -Filter 'DummyApp.bleek-*' -ErrorAction SilentlyContinue)
+$quar = @(Get-ChildItem $Root -Directory -Filter 'DummyApp.bleep-*' -ErrorAction SilentlyContinue)
 Check '5 read-only purge succeeds exit0' ($r.Code -eq 0 -and $r.Text -match 'removed' -and $quar.Count -eq 0) "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ') quar=$($quar.Count)"
 Teardown-App $fx
 
-# 6 stranded -3 retry: folder already at <path>.bleek-{TAG}, recovery record saved, ARP still present
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'set' 'quoted' $false
+# 6 stranded -3 retry: folder already at <path>.bleep-{TAG}, recovery record saved, ARP still present
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'set' 'quoted' $false
 $tag = '{' + [guid]::NewGuid().ToString().ToUpper() + '}'
-$quarPath = "$($fx.Folder).bleek-$tag"
+$quarPath = "$($fx.Folder).bleep-$tag"
 Move-Item $fx.Folder $quarPath
-$recKey = "HKCU:\SOFTWARE\Bleek\Recovery\$tag"
+$recKey = "HKCU:\SOFTWARE\Bleep\Recovery\$tag"
 New-Item -Force $recKey | Out-Null
 foreach ($prop in (Get-ItemProperty $fx.Key).PSObject.Properties) {
     if ($prop.Name -match '^PS') { continue }
     New-ItemProperty $recKey -Name $prop.Name -Value $prop.Value -PropertyType $prop.TypeName -Force -ErrorAction SilentlyContinue | Out-Null
 }
-New-ItemProperty $recKey -Name BleekOriginalSource -Value "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\BleekFixDummy" -PropertyType String -Force | Out-Null
-New-ItemProperty $recKey -Name BleekQuarantinePath -Value $quarPath -PropertyType String -Force | Out-Null
+New-ItemProperty $recKey -Name BleepOriginalSource -Value "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\BleepFixDummy" -PropertyType String -Force | Out-Null
+New-ItemProperty $recKey -Name BleepQuarantinePath -Value $quarPath -PropertyType String -Force | Out-Null
 $dry = Invoke-Cli @('--batch', 'DummyApp', '--force-batch', '--dry-run')
 Check '6 stranded dry-run eligible' ($dry.Text -match 'force eligible') "exit=$($dry.Code) out=$($dry.Text -replace "`n", ' | ')"
 $r = Invoke-Cli @('--batch', 'DummyApp', '--force-batch', '--yes')
@@ -127,21 +127,21 @@ Remove-Item $recKey -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $quarPath -Recurse -Force -ErrorAction SilentlyContinue
 
 # 7 WOW6432Node HKCU entry
-$fx = Setup-App 'DummyWow' (Join-Path $Root 'DummyWow') 'BleekFixWow' 'set' 'quoted' $true
+$fx = Setup-App 'DummyWow' (Join-Path $Root 'DummyWow') 'BleepFixWow' 'set' 'quoted' $true
 $r = Invoke-Cli @('--batch', 'DummyWow', '--force-batch', '--yes')
 Check '7 WOW6432Node HKCU force exit0' ($r.Code -eq 0 -and $r.Text -match 'removed' -and -not (Test-Path $fx.Key)) "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
 Teardown-App $fx
 
 # 8 per-user LocalAppData app eligible
-$localFolder = Join-Path $env:LOCALAPPDATA 'BleekFixtureLocalApp'
-$fx = Setup-App 'LocalApp' $localFolder 'BleekFixLocal' 'set' 'quoted' $false
+$localFolder = Join-Path $env:LOCALAPPDATA 'BleepFixtureLocalApp'
+$fx = Setup-App 'LocalApp' $localFolder 'BleepFixLocal' 'set' 'quoted' $false
 $r = Invoke-Cli @('--batch', 'LocalApp', '--force-batch', '--yes')
 Check '8 fresh CLI recycled the registered folder' (-not (Test-Path -LiteralPath $fx.Folder)) "dir=$(Test-Path -LiteralPath $fx.Folder)"
 Check '8 LocalAppData per-user force exit0' ($r.Code -eq 0 -and $r.Text -match 'removed' -and -not (Test-Path $fx.Key)) "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
 Teardown-App $fx
 
 # 9 schedule-delete alignment (dry-run only; never schedules a real reboot delete)
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'blank' 'unquoted-named' $false
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'blank' 'unquoted-named' $false
 NoIcon $fx
 $r = Invoke-Cli @('--schedule-delete', $fx.Folder, '--dry-run')
 Check '9 blank-loc schedule-delete eligible' ($r.Code -eq 0) "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
@@ -154,7 +154,7 @@ Teardown-App $fx
 
 # 10 unquoted uninstaller under a ".exe.dir" folder segment (G1 native alignment):
 # standard launch must parse past the folder segment, not truncate at the first .exe.
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'Dummy.exe.dir App') 'BleekFixExeDir' 'blank' 'unquoted' $false
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'Dummy.exe.dir App') 'BleepFixExeDir' 'blank' 'unquoted' $false
 NoIcon $fx
 $r = Invoke-Cli @('--batch', 'DummyApp', '--yes')
 Check '10 unquoted .exe.dir standard launches uninstaller' ($r.Text -match 'still registered' -and $r.Text -notmatch 'refused|unsupported') "exit=$($r.Code) out=$($r.Text -replace "`n", ' | ')"
@@ -164,8 +164,8 @@ Teardown-App $fx
 
 # 11 vendor-folder cleanup: a Start Menu vendor subdir holding only the app
 # shortcut is removed after the shortcut is cleaned (vendor items run last).
-$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleekFixDummy' 'set' 'quoted' $false
-$vendorDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\BleekFixVendor'
+$fx = Setup-App 'DummyApp' (Join-Path $Root 'DummyApp') 'BleepFixDummy' 'set' 'quoted' $false
+$vendorDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\BleepFixVendor'
 New-Item -ItemType Directory -Force $vendorDir | Out-Null
 $ws = New-Object -ComObject WScript.Shell
 $lnk = $ws.CreateShortcut((Join-Path $vendorDir 'DummyApp.lnk'))

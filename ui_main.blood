@@ -1,4 +1,4 @@
-namespace bleek
+namespace bleep
 
 // Main inventory window — native Windows 10/11 Fluent, canonical nathwn palette.
 // Unified designed top bar, aligned 26 pt controls, clean Geek/Revo-style rows.
@@ -402,7 +402,7 @@ pub fn draw_main(s: AppState, mut v: ui.View<UiMsg>) {
     let root = v.style(ui.Style { bg: .Some(VOID), ..ui.Style.plain() })
     // Type-to-find: a focused root captures printable text immediately. The
     // depth window owns its own draw, so typing never reaches this handler
-    // while a depth dialog is open; export uses an owned Bleek panel.
+    // while a depth dialog is open; export uses an owned Bleep panel.
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.on_input(|move e| -> ui.Reply<UiMsg> {
             match e.kind {
@@ -1282,7 +1282,7 @@ impl ui.App<UiMsg> for UxFindApp {
     }
 }
 
-test "main window has a lean footer search box and shows BLEEK plus version pill plus File Action View Help" {
+test "main window has a lean footer search box and shows BLEEP plus version pill plus File Action View Help" {
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
     let s = ux_sample_state(20u64)

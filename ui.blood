@@ -1,6 +1,6 @@
-namespace bleek
+namespace bleep
 
-// Native Windows 10/11 UI for bleek. Canonical nathwn colour system (SSOT.md).
+// Native Windows 10/11 UI for bleep. Canonical nathwn colour system (SSOT.md).
 // Speed is the promise: main window loads ARP inventory immediately; depth is per-app.
 
 // Canonical nathwn palette, verbatim.
@@ -689,7 +689,7 @@ pub fn app_tile(mut v: ui.View<UiMsg>, key: str, name: str, pt: f32) {
     }
 }
 
-/// Native app icon from assets/bleek.ico (ui.IconKind.File) when present.
+/// Native app icon from assets/bleep.ico (ui.IconKind.File) when present.
 pub fn app_icon(mut v: ui.View<UiMsg>, key: str, name: str, pt: f32, img: Option<ui.ImageId>) {
     if img is .Some(id) && !id.is_none() {
         v.image_styled(key, ui.Size { w: pt, h: pt }, id, v.style(ui.Style { radius: 2.0, ..ui.Style.plain() }))
@@ -879,7 +879,7 @@ pub fn top_bar(mut v: ui.View<UiMsg>, s: AppState, compact: bool) {
     let small = v.width() < 720.0
     v.row("topbar", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, style: bar }) { mut v =>
         v.row("brand-box", ui.Box { w: .Fixed(196.0), h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            app_icon(mut v, "bleek-ico", "bleek", 18.0, s.brand)
+            app_icon(mut v, "bleep-ico", "bleep", 18.0, s.brand)
             txt(mut v, "brand", DISPLAY, 16.0, s.display_face, BLOOD)
             let pill = v.style(ui.Style {
                 bg: .Some(PANEL),
@@ -1264,7 +1264,7 @@ pub fn load_icon_batch(mut s: AppState, host: u64) -> u64 needs { ui.WindowHost,
 }
 
 /// Startup sweep (Law 9): delete ephemeral recovery roots a killed prior
-/// process may have stranded — bleek-clean* tags, trace-only GUID chunk
+/// process may have stranded — bleep-clean* tags, trace-only GUID chunk
 /// tags, and Owned manifests — in both hives. The native delete refuses
 /// any tag carrying a quarantine record, so purge/restore roots survive.
 fn sweep_stale_recovery_tags() needs { WinNativeSys, WinRegSys } {
@@ -1272,7 +1272,7 @@ fn sweep_stale_recovery_tags() needs { WinNativeSys, WinRegSys } {
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         for tag in list_reg_keys_capped(hive, root, 256) {
             let lower = tag.lower()
-            if lower.starts_with("bleek-clean") || lower.starts_with("owned-{") || (tag.len() == 38u64 && is_guid_like(tag)) {
+            if lower.starts_with("bleep-clean") || lower.starts_with("owned-{") || (tag.len() == 38u64 && is_guid_like(tag)) {
                 let _ = WinNativeSys.delete_recovery_tag(wide(tag))
             }
         }
@@ -1736,7 +1736,7 @@ pub fn trace_line_path(line: str) -> str {
     cols[2].trim().clone()
 }
 
-/// True when the traced path is Bleek's own recovery key or quarantine folder.
+/// True when the traced path is Bleep's own recovery key or quarantine folder.
 pub fn trace_line_self_artifact(line: str) -> bool {
     if !trace_line_ok(line) { return false }
     is_self_artifact(trace_line_path(line))
@@ -2081,8 +2081,8 @@ pub fn trace_drop_missing(lines: [str], checked: [bool], alive: [bool]) -> (Vec<
 }
 
 pub fn set_trace_from_report(mut s: AppState, report: str) {
-    // Bleek's own recovery artifacts are never another app's footprint:
-    // drop them here (state, not just the view) unless the app IS Bleek.
+    // Bleep's own recovery artifacts are never another app's footprint:
+    // drop them here (state, not just the view) unless the app IS Bleep.
     let keep_self = if s.depth_app is .Some(a) { a.name.trim().lower() == NAME } else { false }
     let lines: Vec<str> = []
     for raw in report.lines() {
@@ -2132,7 +2132,7 @@ pub fn capture_trace(mut s: AppState) needs { WinNativeSys } {
 
 /// Find the current force-removed app's recovery tag in per-user or machine recovery keys.
 /// Only brace-wrapped 38-char GUID tags with both original source and quarantine
-/// path are eligible for bleek_purge.
+/// path are eligible for bleep_purge.
 fn recovery_tag(s: AppState) -> str needs { WinRegSys } {
     if !std.os.windows() { return "" }
     let .Some(a) = s.depth_app else { return "" }
@@ -2144,9 +2144,9 @@ fn recovery_tag(s: AppState) -> str needs { WinRegSys } {
         for tag in tags {
             if tag.len() != 38u64 || !tag.starts_with("{") || !is_guid_like(tag) { continue }
             let sub = "${root}\\${tag}"
-            let .Some(orig) = read_reg_str(hive, sub, "BleekOriginalSource") else { continue }
+            let .Some(orig) = read_reg_str(hive, sub, "BleepOriginalSource") else { continue }
             if orig.trim().lower() != src { continue }
-            let .Some(_) = read_reg_str(hive, sub, "BleekQuarantinePath") else { continue }
+            let .Some(_) = read_reg_str(hive, sub, "BleepQuarantinePath") else { continue }
             return tag.clone()
         }
     }
@@ -2401,7 +2401,7 @@ fn prune_stale_trace_files(mut s: AppState) needs { WinRegSys, std.sys.Env } {
     s.trace_checked = nc
 }
 
-const CLEAN_FALLBACK_TAG: str = "bleek-clean"
+const CLEAN_FALLBACK_TAG: str = "bleep-clean"
 
 /// Trace/depth lines cleaned per UI tick during a chunked step-3 clean.
 const CLEAN_CHUNK: u64 = 16u64
@@ -2409,12 +2409,12 @@ const CLEAN_CHUNK: u64 = 16u64
 /// Per-chunk manifest tag for multi-chunk cleans: every chunk gets its own
 /// manifest root so chunk N+1 cannot wipe or misattribute chunk N's registry
 /// backups. Single-chunk cleans keep the base tag (native wipe-at-create
-/// makes reuse safe). GUID bases mint a fresh GUID per chunk; the bleek-clean
-/// fallback uses bleek-clean-c<N> (deleted by the native cleaner on success).
+/// makes reuse safe). GUID bases mint a fresh GUID per chunk; the bleep-clean
+/// fallback uses bleep-clean-c<N> (deleted by the native cleaner on success).
 fn clean_tag_for_chunk(s: AppState, chunk_ix: u64, multi: bool) -> str needs { WinNativeSys, WinRegSys } {
     let base = cleanup_recovery_tag(s)
     if base.len() == 0u64 || !multi { return base }
-    if base == CLEAN_FALLBACK_TAG { return "bleek-clean-c${chunk_ix}" }
+    if base == CLEAN_FALLBACK_TAG { return "bleep-clean-c${chunk_ix}" }
     let buf: Vec<u16> = []
     let i: u64 = 0
     while i < 40u64 { buf.push(0u16); i = i + 1 }
@@ -2423,12 +2423,12 @@ fn clean_tag_for_chunk(s: AppState, chunk_ix: u64, multi: bool) -> str needs { W
         let g = utf16_to_str(buf.view_of())
         if g.len() == 38u64 { return g }
     }
-    "bleek-clean-c${chunk_ix}"
+    "bleep-clean-c${chunk_ix}"
 }
 
 /// Record a minted per-chunk tag. Recorded tags are deleted at
 /// operation end. The base tag is recorded only when it is the
-/// bleek-clean fallback: a purge/quarantine GUID base must survive
+/// bleep-clean fallback: a purge/quarantine GUID base must survive
 /// for purge/restore, but the fallback root must not persist between
 /// operations on partial failure (Law 9; the native cleaner deletes
 /// it only on full success).
@@ -2504,7 +2504,7 @@ fn clean_traced_checked(mut s: AppState) -> i32 needs { WinNativeSys, WinRegSys 
 
 const CLEAN_NONE: i32 = -2000i32
 
-/// Serialize checked depth findings as "KIND\tPATH\tDETAIL\n" for bleek_clean_findings.
+/// Serialize checked depth findings as "KIND\tPATH\tDETAIL\n" for bleep_clean_findings.
 /// Self-artifact paths are never sent.
 pub fn depth_clean_report(s: AppState) -> str {
     let out = ""
@@ -2530,8 +2530,8 @@ pub fn depth_clean_report(s: AppState) -> str {
     out
 }
 
-/// Clean BOTH checked visible traced rows (bleek_clean_trace) and checked depth
-/// findings (bleek_clean_findings). Returns (trace_rc, depth_rc); CLEAN_NONE means
+/// Clean BOTH checked visible traced rows (bleep_clean_trace) and checked depth
+/// findings (bleep_clean_findings). Returns (trace_rc, depth_rc); CLEAN_NONE means
 /// that side had nothing checked. Counters move only on real success.
 fn clean_checked_core(mut s: AppState) -> (i32, i32) needs { WinNativeSys, WinRegSys } {
     let trace_sub = trace_checked_subreport(s.trace_lines, s.trace_checked)
@@ -2689,7 +2689,7 @@ fn close_depth_now(mut s: AppState, mut cmds: ui.Cmds<UiMsg>) needs { WinNativeS
     // DestroyWindow with no SW_HIDE step, leaving a grey frame ~1s.
     let _ = hide_window(s.depth_hwnd)
     let _ = WinNativeSys.uninstall_cancel()
-    // Law 9: stop bleek's own depth-scan child, then delete its temp
+    // Law 9: stop bleep's own depth-scan child, then delete its temp
     // req/out files so neither survives the closed operation.
     let _ = WinNativeSys.dscan_cancel()
     dscan_cleanup_files()
@@ -2986,7 +2986,7 @@ fn owned_clean_after_scan(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.
     } else {
         s.depth_note = step3_remaining_note(s)
     }
-    // Law 9: the bleek-clean fallback root (written by the synchronous
+    // Law 9: the bleep-clean fallback root (written by the synchronous
     // clean above) must not persist after harvest on partial failure.
     // A GUID quarantine base keeps its root for purge/restore.
     if cleanup_recovery_tag(s) == CLEAN_FALLBACK_TAG {
@@ -3064,7 +3064,7 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
             return
         }
         // Store removal polls WinRT for up to ~120s on the native
-        // worker (bleek_store_remove_start, store.c); CheckRemoval
+        // worker (bleep_store_remove_start, store.c); CheckRemoval
         // polls its status every 600ms. Never run it on this thread.
         s.depth_note = "Removing Store package…"
         let started = WinNativeSys.store_remove_start(wide(pkg))
@@ -3091,7 +3091,7 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
         cmds.send(UiMsg.CheckRemoval)
         return
     }
-    // Standard path runs no bleek-side blockers before the vendor launch:
+    // Standard path runs no bleep-side blockers before the vendor launch:
     // enumerating windows/processes/services/tasks, WM_CLOSE signaling and
     // service stops on the UI thread froze the window before the official
     // uninstaller appeared. The vendor owns its processes/services during
@@ -3101,8 +3101,8 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
         capture_trace(mut s)
         // Force quarantine (service stops + folder move + registration
         // delete) runs on a native worker thread (cleanup.c
-        // bleek_force_start, store.c pattern); ForceRun polls
-        // bleek_force_status and applies the result through
+        // bleep_force_start, store.c pattern); ForceRun polls
+        // bleep_force_status and applies the result through
         // apply_force_result_polled. The native call itself is
         // uninterruptible until it returns: cancel only clears the
         // poll, and the worker may still finish the removal.
@@ -3247,7 +3247,7 @@ fn apply_force_result_polled(mut s: AppState, result: i32, mut cmds: ui.Cmds<UiM
 
 /// Force quarantine and the standard launch run on native worker
 /// threads: paint the busy frame first, spawn on ForceRun next tick,
-/// poll to completion. Standard launches poll bleek_uninstall_status;
+/// poll to completion. Standard launches poll bleep_uninstall_status;
 /// the vendor process itself is then monitored via CheckRemoval.
 fn start_removal(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
     if s.force_busy { return }
@@ -3420,7 +3420,7 @@ pub fn batch_store_force_stage(force: bool, store_gone: bool) -> bool {
 
 fn batch_chunk_tag(eff: str, chunk_ix: u64, multi: bool) -> str needs { WinNativeSys } {
     if !multi { return eff.clone() }
-    if eff == CLEAN_FALLBACK_TAG { return "bleek-clean-c${chunk_ix}" }
+    if eff == CLEAN_FALLBACK_TAG { return "bleep-clean-c${chunk_ix}" }
     let buf: Vec<u16> = []
     let i: u64 = 0
     while i < 40u64 { buf.push(0u16); i = i + 1 }
@@ -3429,7 +3429,7 @@ fn batch_chunk_tag(eff: str, chunk_ix: u64, multi: bool) -> str needs { WinNativ
         let g = utf16_to_str(buf.view_of())
         if g.len() == 38u64 { return g }
     }
-    "bleek-clean-c${chunk_ix}"
+    "bleep-clean-c${chunk_ix}"
 }
 
 fn batch_begin_trace_stage(mut s: AppState, current: AppEntry) needs { WinRegSys } {
@@ -3676,7 +3676,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 if s.batch_store_running {
                     // Async batch Store removal (native worker): poll
                     // status only, never block the UI thread on the
-                    // ~120s WinRT poll inside bleek_store_remove.
+                    // ~120s WinRT poll inside bleep_store_remove.
                     let rc = WinNativeSys.store_remove_status()
                     if rc == 3 {
                         s.status = "Batch ${s.batch_index + 1u64}/${s.batch_queue.len()} · removing Store package…"
@@ -4671,7 +4671,7 @@ fn export_report(s: AppState) -> str needs { std.sys.Fs, WinNativeSys } {
         mode: ScanMode.UltraFast, apps: s.apps.clone(), findings: inventory_findings(s),
         elapsed_ms: s.inventory_ms, surfaces: s.apps.len(), errors: [],
     }
-    save_json(s.main_hwnd, "bleek-inventory.json", render_json(report))
+    save_json(s.main_hwnd, "bleep-inventory.json", render_json(report))
 }
 
 fn selected_findings(s: AppState) -> Vec<Finding> {
@@ -4692,7 +4692,7 @@ fn export_selection(s: AppState) -> str needs { std.sys.Fs, WinNativeSys } {
         mode: depth_tier(s.depth_mode), apps: [app.clone()], findings,
         elapsed_ms: s.depth_ms, surfaces: s.depth_surfaces, errors: s.depth_errors.clone(),
     }
-    save_json(s.depth_hwnd, "bleek-findings.json", render_json(report))
+    save_json(s.depth_hwnd, "bleep-findings.json", render_json(report))
 }
 
 test "icon budget stops only after progress past budget" {
@@ -4743,9 +4743,9 @@ test "folder size batch respects chunk cap and refuses protected roots" {
     provide { std.sys.SystemEnv, std.sys.Clock.Live, WinNativeSys } {
         let s = empty_state()
         s.apps = [
-            size_test_app("MissA", "C:\\Program Files\\BleekMissingA", 0u64),
-            size_test_app("MissB", "C:\\Program Files\\BleekMissingB", 0u64),
-            size_test_app("MissC", "C:\\Program Files\\BleekMissingC", 0u64),
+            size_test_app("MissA", "C:\\Program Files\\BleepMissingA", 0u64),
+            size_test_app("MissB", "C:\\Program Files\\BleepMissingB", 0u64),
+            size_test_app("MissC", "C:\\Program Files\\BleepMissingC", 0u64),
             size_test_app("Prot", "C:\\Windows\\System32", 0u64),
         ]
         size_reset(mut s)
@@ -4774,7 +4774,7 @@ test "folder size batch sums a temp tree exactly and measures empty as known zer
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, WinNativeSys } {
         let pid = WinNativeSys.process_id()
         let tmp = "${std.sys.Env.var("LOCALAPPDATA") ?? "C:\\Windows\\Temp"}\\Temp"
-        let root = "$tmp\\bleek-size-test-$pid"
+        let root = "$tmp\\bleep-size-test-$pid"
         let setup = try {
             std.sys.Fs.make_dir_all("$root\\AppA\\sub")?
             std.sys.Fs.make_dir_all("$root\\Empty")?
@@ -4821,7 +4821,7 @@ test "folder size batch retries a failed measure on a later sweep" {
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, WinNativeSys } {
         let pid = WinNativeSys.process_id()
         let tmp = "${std.sys.Env.var("LOCALAPPDATA") ?? "C:\\Windows\\Temp"}\\Temp"
-        let root = "$tmp\\bleek-size-retry-test-$pid"
+        let root = "$tmp\\bleep-size-retry-test-$pid"
         let setup = try {
             std.sys.Fs.make_dir_all("$root\\Steady")?
             std.sys.write_text("$root\\Steady\\s.bin", size_test_text(500u64))?
@@ -5047,8 +5047,8 @@ priv fn trace_preselect_state(lines: Vec<str>) -> AppState {
     s
 }
 
-test "set_trace_from_report drops Bleek self artifacts unless app is Bleek" {
-    let report = "2\t2\tHKCU\\${REG_KEY}\\Recovery\\bleek-clean\\Trace\tmanifest\n2\t2\tHKCU\\Software\\Vendor\\App\tvalue\n"
+test "set_trace_from_report drops Bleep self artifacts unless app is Bleep" {
+    let report = "2\t2\tHKCU\\${REG_KEY}\\Recovery\\bleep-clean\\Trace\tmanifest\n2\t2\tHKCU\\Software\\Vendor\\App\tvalue\n"
     let s = empty_state()
     set_trace_from_report(mut s, report)
     assert s.trace_lines.len() == 1u64
@@ -5063,7 +5063,7 @@ test "set_trace_from_report drops Bleek self artifacts unless app is Bleek" {
         uninstall_string: "",
         quiet_uninstall: "",
         msi: false,
-        source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\bleek-test",
+        source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\bleep-test",
         size_bytes: 0,
         install_date: "",
     })
@@ -5266,7 +5266,7 @@ test "Step 3 select all applies to visible trace rows and depth findings togethe
         tree_sample_finding(FindingKind.File, "C:/Vendor/extra.dat"),
     ]
     s.depth_checked = [false, false]
-    // The Bleek self line never enters state (dropped at capture).
+    // The Bleep self line never enters state (dropped at capture).
     assert s.trace_lines.len() == 7u64
     step3_select_all(mut s, true)
     assert s.trace_checked[0] && s.trace_checked[6]
@@ -5308,7 +5308,7 @@ test "Step 3 folder id toggle cascades to child files by parent_dir" {
         "6\t1\tC:/Program Files/TablePlus/cfg.ini\tfile",
         "6\t1\tC:/Program Files/TablePlus/logs/app.log\tfile",
         "6\t1\tC:/Vendor/other.dat\tfile",
-        "6\t1\tC:/Program Files/TablePlus.bleek-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}/x.dat\tfile",
+        "6\t1\tC:/Program Files/TablePlus.bleep-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}/x.dat\tfile",
     ]
     set_trace_from_report(mut s, std.text.join(lines, "\n"))
     s.depth_findings = [
@@ -5317,7 +5317,7 @@ test "Step 3 folder id toggle cascades to child files by parent_dir" {
     ]
     s.depth_checked = [true, true]
     assert step3_node_id_trace(lines[0]) == folder
-    // The .bleek-{GUID} quarantine file line is dropped at capture (self artifact).
+    // The .bleep-{GUID} quarantine file line is dropped at capture (self artifact).
     assert s.trace_lines.len() == 4u64
     step3_set_id_checked(mut s, folder, false)
     assert !s.trace_checked[0] && !s.trace_checked[1]
@@ -5387,21 +5387,21 @@ test "Step 3 auto-advances to summary only when nothing remains and no purge pen
     assert f.depth_step == 3u8
 }
 
-test "bleek-clean base tag is recorded for operation-end purge, GUID base is not" {
+test "bleep-clean base tag is recorded for operation-end purge, GUID base is not" {
     // Law 9: the fallback base root must be deleted at operation end
     // even on partial failure; a quarantine GUID base must survive.
     provide { WinRegSys } {
         let s = empty_state()
-        record_chunk_tag(mut s, "bleek-clean")
-        assert s.clean_chunk_tags == ["bleek-clean"]
-        record_chunk_tag(mut s, "bleek-clean")
+        record_chunk_tag(mut s, "bleep-clean")
+        assert s.clean_chunk_tags == ["bleep-clean"]
+        record_chunk_tag(mut s, "bleep-clean")
         assert s.clean_chunk_tags.len() == 1u64
         let g = empty_state()
         g.purge_tag = "{12345678-1234-1234-1234-1234567890AB}"
         record_chunk_tag(mut g, "{12345678-1234-1234-1234-1234567890AB}")
         assert g.clean_chunk_tags.len() == 0u64
-        record_chunk_tag(mut g, "bleek-clean-c0")
-        assert g.clean_chunk_tags == ["bleek-clean-c0"]
+        record_chunk_tag(mut g, "bleep-clean-c0")
+        assert g.clean_chunk_tags == ["bleep-clean-c0"]
     }
 }
 
