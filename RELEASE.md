@@ -1,21 +1,24 @@
 # Bleek 1.0.0
 
-For **Windows 10/11 x64 only**. The installer enforces `MinVersion=10.0` and `ArchitecturesAllowed=x64compatible`; the portable edition enforces Windows 10+ x64 at runtime via the native `osguard.c` guard. The interface is English-only and both editions are **unsigned (`NotSigned`)** — SmartScreen may warn.
+For **Windows 10 1607 (build 14393)+ or Windows 11 x64** (AMD64 runtime). `bleek.conf` sets `min_os = "10.0.14393"`; the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable edition enforces build >= 14393 on AMD64 at runtime via the native `osguard.c` guard (refusing non-AMD64 with a clear message). `ArchitecturesAllowed=x64compatible` permits ARM64-with-x64-emulation installs, but `osguard.c` requires AMD64 and the supported runtime is x64 only. The interface is English-only and both editions are **unsigned (`NotSigned`)** — SmartScreen may warn.
 
 Two editions ship from the same code, with all product identity and version taken solely from `bleek.conf` via `sync-config.ps1` (generated `identity.blood`, `identity.h`, a root `identity.h` copy and `installer.inc.iss`; no hardcoded brand, version, AppId, registry key or path):
 
-- **Portable:** `bleek.exe` (AMD64 Windows GUI) and `bleek-cli.exe` (AMD64 Windows CUI) — run directly, no installation, scheduled task or startup entry.
-- **Installer:** `bleek-setup-1.0.0.exe` — built with Inno Setup 6.7.4 from `installer/bleek.iss` (which includes `generated/installer.inc.iss`), installs both executables and offers an optional desktop shortcut. Its uninstaller offers an **optional in-depth leftover scan** (skippable), explicit **Delete selected (N)** confirmation before any checked leftover is removed, **Force remove all** with locked-file deletion scheduled on restart, and protection of `Software\Bleek\Recovery` records.
+- **Portable:** `Desktop\bleek\bleek.exe` (AMD64 Windows GUI) and `Desktop\bleek\bleek-cli.exe` (AMD64 Windows CUI) — run directly, no installation, scheduled task or startup entry.
+- **Installer:** `Desktop\bleek\bleek-setup-1.0.0.exe` — built with Inno Setup 6.7.4 from `installer/bleek.iss` (which includes `generated/installer.inc.iss`), installs both executables and offers an optional desktop shortcut. Its uninstaller offers an **optional in-depth leftover scan** (skippable), explicit **Delete selected (N)** confirmation before any checked leftover is removed, checked-only **Force selected (N) (restart)** with locked checked-file deletion scheduled on restart, and protection of `Software\Bleek\Recovery` records in every hive. **Unchecked items are never deleted**: only `bleek.exe` and `bleek-cli.exe` in `{app}` start checked, other files/directories (possible user data) start unchecked, and the scan covers `HKLM` plus every loaded user SID under `HKEY_USERS` (labeled `HKU\<SID> [username]`), per-user profile Desktop and Start Menu Programs shortcuts, and `Run` values pointing to `{app}\bleek.exe`. Only currently loaded user hives and profile roots are scanned; offline profiles and redirected OneDrive-known-folder locations are not resolved separately.
+
+<p align="center"><img src="docs/screenshot.png" width="640" alt="Bleek main window"></p>
+<p align="center"><img src="docs/about.png" width="380" alt="About Bleek"></p>
 
 ## Measured final artifacts
 
 | File | Bytes | SHA-256 | Authenticode |
 | --- | ---: | --- | --- |
-| `bleek.exe` | 3,418,624 | `48CF92F7DCD9CAA602E1E69BA25BCB946EFACEB433053490A27EA2E995F69E5F` | `NotSigned` |
-| `bleek-cli.exe` | 3,418,624 | `017ECB7AC393F54BB2A65B43777D6685DCBFD1D1119C771CD4C351005250A514` | `NotSigned` |
-| `bleek-setup-1.0.0.exe` | 3,409,218 | `DC15579242B383E6AD4F42D2937FB2D94FCB4130F6CDCF69600698EDDB58D9CA` | `NotSigned` |
+| `Desktop\bleek\bleek.exe` | 3,455,488 | `5DC162EB80F8890E2DC605A28812F6E61B73477BD94B860CB9E0587C44D0BAE7` | `NotSigned` |
+| `Desktop\bleek\bleek-cli.exe` | 3,455,488 | `667009BD35E896E96FE0F4C41E4F2199C977F329EF5A8D5B9F420D04279EC0E6` | `NotSigned` |
+| `Desktop\bleek\bleek-setup-1.0.0.exe` | 3,424,288 | `EFB72BDEA28E6D56C5EC6497C1EDD978807DF53C27A59F8D114527C956CF8641` | `NotSigned` |
 
-VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md). **No GitHub release, tag or publish has happened yet.**
+Documentation captures (measured): `docs/screenshot.png` (108,159 B, `F96B9D5CD68F775AD2C44B28AF2CAB96E9647AE56824411534B75CBFF06DA788`) and `docs/about.png` (13,442 B, `526E26FB8D8688703B39D37F7C8B71C7980A616D410A1E7B185A793439B29EEF`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v1.0.0](docs/RELEASE-NOTES-v1.0.0.md). **No GitHub release, tag or publish has happened yet.**
 
 ## Migration from `bleed`
 
@@ -23,24 +26,24 @@ The repository is moving from `nathwn12/bleed` to `nathwn12/bleek`. The installe
 
 ## First run
 
-Select an app and press **Enter** to start its uninstaller. The post-removal **in-depth leftover scan is optional** — a GUI setting that is on by default and can be disabled. When enabled, after the uninstaller exits, Bleek scans for leftovers. **All detected matches start selected, including possible matches.** Uncheck anything you want to keep, then choose **Delete selected (N)** beside **Close** — **checked leftovers are never deleted automatically**; no item is deleted without that confirmation after reviewing. Cleanup runs without individual prompts once confirmed.
+Select an app and press **Enter** to open the Action menu, then choose **Uninstall**. The post-removal **in-depth leftover scan is optional** — a GUI setting that is on by default and can be disabled. When enabled, after the uninstaller exits, Bleek scans for leftovers. **All detected matches start selected, including possible matches.** Uncheck anything you want to keep, then choose **Delete selected (N)** beside **Close** — **checked leftovers are never deleted automatically**; no item is deleted without that confirmation after reviewing. Cleanup runs without individual prompts once confirmed.
 
-**Force Removal** (`Shift+Del`) skips the publisher uninstaller and acts on every selected app in the GUI multi-selection. Forced batch removal is also available from the CLI with `--force-batch` (`--yes` is required to execute) and from the installer's own uninstaller with **Force remove all** (locked files scheduled for deletion on restart, `Software\Bleek\Recovery` records preserved). It sends the quarantined folder to the Recycle Bin. Back up important data first. Bleek cannot undo a completed purge. Registry backups are separate from recycled files; services and tasks may need to be recreated.
+**Force Removal** (`Shift+Del`) skips the publisher uninstaller and acts on every selected app in the GUI multi-selection. Forced batch removal is also available from the CLI with `--force-batch` (`--yes` is required to execute) and from the installer's own uninstaller with **Force selected (N) (restart)** (checked items only; locked checked files scheduled for deletion on restart; **unchecked items are never deleted**, `Software\Bleek\Recovery` records preserved in every hive). It sends the quarantined folder to the Recycle Bin. Back up important data first. Bleek cannot undo a completed purge. Registry backups are separate from recycled files; services and tasks may need to be recreated.
 
 ## Verification
 
 Reproduce the measurements from the candidate assets:
 
 ```powershell
-$assets = @('.\bleek.exe', '.\bleek-cli.exe', '.\bleek-setup-1.0.0.exe')
+$assets = @("$env:USERPROFILE\Desktop\bleek\bleek.exe", "$env:USERPROFILE\Desktop\bleek\bleek-cli.exe", "$env:USERPROFILE\Desktop\bleek\bleek-setup-1.0.0.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status
-llvm-readobj --file-headers --coff-imports --coff-resources .\bleek.exe
+llvm-readobj --file-headers --coff-imports --coff-resources "$env:USERPROFILE\Desktop\bleek\bleek.exe"
 ```
 
-Final gate evidence: `blood check` ok; `blood lint` 0 errors / 0 warnings; `blood test` 268 passed / 0 failed / 0 refused; `build.ps1` ok; `ISCC` 0 warnings; verification harness `VERIFY-BLEEK PASS passed=55 failed=0`, including a disposable forced-batch + leftover-scan fixture (`traced=6 cleaned=6`, sentinels survived, no lingering Recovery keys). A 50 ms timer gives the window time to repaint before synchronous cleanup.
+Final gate evidence: `blood check` ok; `blood lint` 0 errors / 0 warnings; `blood test` 279 passed / 0 failed / 0 refused; `build.ps1` ok; `ISCC` 0 warnings; verification harness `VERIFY-BLEEK PASS passed=55 failed=0`, including a disposable forced-batch + leftover-scan fixture (`traced=6 cleaned=6`, sentinels survived, no lingering Recovery keys). A 50 ms timer gives the window time to repaint before synchronous cleanup.
 
 **Honest limitations:** the interactive GUI review/delete pass (menus, panels, DPI scaling, deselect and confirmation) and the interactive installer/uninstall pass on a disposable VM have not been exercised. Static inspection does not establish compatibility on every Windows configuration. See [Release checklist](docs/RELEASE-CHECKLIST.md).
 
-[MIT license](LICENSE) · [Blood license](BLOOD-LICENSE.txt) · [Cinzel license](assets/fonts/Cinzel-OFL.txt) · [Inter license](assets/fonts/Inter-OFL.txt) · [IBM Plex Mono license](assets/fonts/IBMPlexMono-OFL.txt)
+[MIT license](LICENSE) · [Blood license](BLOOD-LICENSE.txt) · [Embedded Cinzel-Bold font license](assets/fonts/Cinzel-OFL.txt) · [Inter font license (shipped, not embedded)](assets/fonts/Inter-OFL.txt) · [IBM Plex Mono font license (shipped, not embedded)](assets/fonts/IBMPlexMono-OFL.txt) (only Cinzel-Bold is embedded in the app)

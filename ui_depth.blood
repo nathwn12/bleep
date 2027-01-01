@@ -1027,8 +1027,9 @@ fn step_band(mut v: ui.View<UiMsg>, title: str, sub: str) {
         ..ui.Style.plain()
     })
     v.col("step-band", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: band }) { mut v =>
-        txt(mut v, "step-title", title, 14.0, ui.FACE_SEMIBOLD, CREAM)
-        txt(mut v, "step-sub", sub, 11.0, ui.FACE_REGULAR, MAUVE)
+        let budget = v.width() - 24.0
+        txt(mut v, "step-title", clip_to_px(mut v, title, budget, 14.0, ui.FACE_SEMIBOLD, false), 14.0, ui.FACE_SEMIBOLD, CREAM)
+        txt(mut v, "step-sub", clip_to_px(mut v, sub, budget, 11.0, ui.FACE_REGULAR, false), 11.0, ui.FACE_REGULAR, MAUVE)
     }
 }
 
@@ -1447,7 +1448,7 @@ fn depth_footer(mut v: ui.View<UiMsg>, s: AppState, a: AppEntry, phase: u8, m: T
             v.spacer("d-sp", ui.Sizing.Fill, ui.Sizing.Hug)
             let picked = step3_selected_count(s)
             let delete_label = if s.cleaning { tree_clean_busy_label(s) } else if s.owned_confirm { "Confirm delete selected (${fmt_int(picked)})" } else { tree_clean_label(picked) }
-            flat_btn(mut v, "d-delete", delete_label, ui.Sizing.Fixed { pt: 156.0 }, 26.0, 11.0, true, s.cleaning || picked == 0u64, tree_clean_msg(s, m))
+            flat_btn(mut v, "d-delete", delete_label, ui.Sizing.Fixed { pt: 192.0 }, 26.0, 11.0, true, s.cleaning || picked == 0u64, tree_clean_msg(s, m))
             if s.cleaning {
                 flat_btn(mut v, "d-clean-cancel", "Cancel", ui.Sizing.Fixed { pt: 84.0 }, 26.0, 11.0, false, false, UiMsg.BatchCancel)
             }
@@ -1509,12 +1510,12 @@ pub fn draw_depth(s: AppState, mut v: ui.View<UiMsg>) {
         v.row("depth-head", ui.Box { w: .Fill, h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: header }) { mut v =>
             app_icon(mut v, "depth-tile", a.name, 28.0, s.depth_icon)
             v.col("depth-title-box", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
-                txt(mut v, "depth-name", clip_to_px(mut v, a.name, w - 220.0, 15.0, ui.FACE_SEMIBOLD, false), 15.0, ui.FACE_SEMIBOLD, CREAM)
+                txt(mut v, "depth-name", clip_to_px(mut v, a.name, w - 60.0, 15.0, ui.FACE_SEMIBOLD, false), 15.0, ui.FACE_SEMIBOLD, CREAM)
                 let depth_ix = index_of_source(s.apps, a.source)
                 let depth_eff = if depth_ix != std.u64.MAX { effective_size_of(s, depth_ix) } else { 0u64 }
                 let shown_size = if depth_eff > 0u64 { depth_eff } else { a.size_bytes }
                 let sub = if a.publisher.len() > 0u64 { "${a.publisher} · ${size_label(shown_size)}" } else { size_label(shown_size) }
-                txt(mut v, "depth-sub", clip_to_px(mut v, sub, w - 220.0, 10.5, ui.FACE_REGULAR, false), 10.5, ui.FACE_REGULAR, MAUVE)
+                txt(mut v, "depth-sub", clip_to_px(mut v, sub, w - 60.0, 10.5, ui.FACE_REGULAR, false), 10.5, ui.FACE_REGULAR, MAUVE)
             }
         }
         divider(mut v, "depth-head-rule", LINE)

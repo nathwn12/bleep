@@ -16,10 +16,17 @@ pub const WM_SETICON: u32 = 0x0080
 pub const ICON_SMALL: u64 = 0
 pub const ICON_BIG: u64 = 1
 
+pub const DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY: u32 = 19
 pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20
 pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33
 pub const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38
 pub const DWMWA_MICA_EFFECT: u32 = 1029
+
+// OS build floors (RtlGetVersion via bleek_win_build; 0 on error).
+pub const WIN10_1607: i32 = 14393
+pub const WIN10_1809: i32 = 17763
+pub const WIN10_2004: i32 = 19041
+pub const WIN11: i32 = 22000
 pub const DWMWCP_ROUND: u32 = 2
 pub const DWMSBT_MAINWINDOW: u32 = 2
 
@@ -61,7 +68,10 @@ pub shareable extern service WinNativeSys {
     fn set_window_pos(hwnd: u64, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32 = "SetWindowPos"
     fn own_window(@ptr title: [u16]) -> u64 = "bleek_window"
     fn supported_os() -> i32 = "bleek_supported_os"
+    fn win_build() -> i32 = "bleek_win_build"
+    fn is_moving() -> i32 = "bleek_is_moving"
     fn info(hwnd: u64, @ptr title: [u16], @ptr text: [u16]) -> i32 = "bleek_panel"
+    fn info_capture(hwnd: u64, @ptr title: [u16], @ptr text: [u16], @ptr out: [u16]) -> i32 = "bleek_panel_capture"
     fn cache(hwnd: u64, @ptr name: [u16], @ptr path: [u16], @ptr source: [u16], @ptr code: [u16], apply: i32) -> i32 = "bleek_cache"
     fn menu(hwnd: u64, index: i32, state: i32) -> i32 = "bleek_menu"
     fn caption(hwnd: u64, height: i32, buttons: i32, menus: i32) -> i32 = "bleek_caption"
@@ -178,20 +188,31 @@ pub fn apply_window_icon(hwnd: u64, icon_path: str) -> bool needs { WinNativeSys
 }
 
 /// Dark DWM caption/border, rounded Win11 corners, and Mica/system backdrop.
-/// Optional attributes simply return HRESULT errors on Windows 10; never trap.
+/// Attributes are gated by the real OS build (RtlGetVersion, not the process
+/// compatibility manifest): attribute 20 requires 2004/19041, its legacy
+/// predecessor 19 covers 1809/19H2 (17763-18363), and 33/34/38 are Win11
+/// (22000+) only. Every DWM attribute failure is non-fatal.
 pub fn apply_dwm_chrome(hwnd: u64) -> bool needs { WinNativeSys } {
     if !std.os.windows() || hwnd == 0 { return false }
+    let build = WinNativeSys.win_build()
     let dark: Vec<u32> = [1u32]
-    let corner: Vec<u32> = [DWMWCP_ROUND]
-    let backdrop: Vec<u32> = [DWMSBT_MAINWINDOW]
-    let d = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark, 4u32)
-    let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, corner, 4u32)
-    let m = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, backdrop, 4u32)
-    if m != 0 {
-        let legacy_mica: Vec<u32> = [1u32]
-        let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_MICA_EFFECT, legacy_mica, 4u32)
+    if build >= WIN10_2004 {
+        let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark, 4u32)
+    } else if build >= WIN10_1809 {
+        let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY, dark, 4u32)
     }
-    d == 0
+    if build >= WIN11 {
+        let corner: Vec<u32> = [DWMWCP_ROUND]
+        let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, corner, 4u32)
+        let backdrop: Vec<u32> = [DWMSBT_MAINWINDOW]
+        let m = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, backdrop, 4u32)
+        if m != 0 {
+            let legacy_mica: Vec<u32> = [1u32]
+            let _ = WinNativeSys.dwm_set_window_attribute(hwnd, DWMWA_MICA_EFFECT, legacy_mica, 4u32)
+        }
+    }
+    // Optional attributes may fail on any build; the custom chrome is already dark.
+    true
 }
 
 /// Safe alternative: keep native dark DWM caption + custom icon, no frame changes.
@@ -223,6 +244,8 @@ pub fn apply_full_window_chrome(hwnd: u64, icon_path: str, menus: bool) -> bool 
     if !std.os.windows() { return false }
     let h = if hwnd == 0 { active_window() } else { hwnd }
     if h == 0 || WinNativeSys.is_window(h) == 0 { return false }
+    // 138 = 3 * CAPTION_BTN_W (46 logical px per button); caption.c scales
+    // each button separately so no DPI rounding steals 1 px of hit-testing.
     if WinNativeSys.caption(h, 36, 138, if menus { 1 } else { 0 }) == 0 { return false }
     let caption = remove_default_caption(h)
     // DWM backdrop and the window icon are best-effort: only a failed caption

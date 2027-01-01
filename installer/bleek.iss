@@ -62,20 +62,24 @@ Filename: "{app}\{#GuiExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 //  Inno Setup 6 does not allow CreateCustomPage in the uninstaller, so the
 //  opt-in options and review steps use CreateCustomForm + ShowModal.
 //
-//  Scans: remaining files under {app}; Desktop/Start Menu/Startup shortcuts
-//  pointing into {app}; HKCU/HKLM {#RegKey} values and subkeys except the
-//  Recovery subtree (always protected); HKCU Run values pointing to
-//  {app}\{#GuiExe}.
+//  Scans: remaining files under {app} (only {#GuiExe} and {#CliExe} start
+//  checked); Desktop/Start Menu/Startup shortcuts pointing into {app}, both
+//  in common roots and in loaded user profile roots; HKLM {#RegKey} and every
+//  loaded user SID's HKEY_USERS\<SID>\{#RegKey} values and subkeys; Run values
+//  pointing to {app}\{#GuiExe} in HKLM and every loaded user SID hive.
+//  The Recovery subtree is protected in EVERY hive.
 //
 //  Nothing is deleted without explicit user confirmation. Verified matches are
-//  checked by default; uncertain items (subdirectories that may hold user data,
-//  registry subkeys carrying state) start unchecked. The review checkbox enables
-//  forced restart deletion for selected items only; "Force remove all" forces all
-//  listed items after its own separate confirmation. Both schedule locked files
-//  via RestartReplace, and the Recovery subtree is always preserved.
+//  checked by default; uncertain items (other files/directories under {app},
+//  registry subkeys that may hold state) start unchecked. Unchecked items are
+//  NEVER deleted, including in forced mode. Forced removal applies only to
+//  checked items, has its own confirmation, and schedules locked files via
+//  RestartReplace.
 
 function SetFileAttributesW(lpFileName: String; dwFileAttributes: LongWord): Integer;
   external 'SetFileAttributesW@kernel32.dll stdcall';
+function GetFileAttributesW(lpFileName: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
 
 const
   LEFT_FILE = 0;
@@ -84,15 +88,21 @@ const
   LEFT_SHORTCUT = 3;
   LEFT_MAX_ITEMS = 4000;
   LEFT_MAX_DEPTH = 8;
+  INVALID_FILE_ATTRIBUTES = $FFFFFFFF;
 
 var
   LeftPath: array of String;
   LeftKind: array of Integer;
   LeftSafe: array of Boolean;
+  LeftRoot: array of Integer;
+  LeftRegSub: array of String;
+  LeftRegVal: array of String;
+  LeftLabel: array of String;
   LeftCount: Integer;
   AllowForce: Boolean;
   ReviewListBox: TNewCheckListBox;
   ReviewDeleteButton: TNewButton;
+  ReviewForceButton: TNewButton;
 
 function LeftUnderApp(const Target, AppDir: String): Boolean;
 var
@@ -105,19 +115,75 @@ begin
   Result := (Length(Target) = L) or (Target[L + 1] = '\');
 end;
 
-procedure AddLeft(const Path: String; Kind: Integer; Safe: Boolean);
+function IsRecoveryPath(const Sub: String): Boolean;
+var
+  Prefix: String;
+  P: Integer;
+begin
+  Result := False;
+  Prefix := '{#RegKey}' + '\Recovery';
+  P := Pos(Prefix, Sub);
+  if P = 0 then Exit;
+  // User hive paths carry a leading SID before {#RegKey}.
+  if (P <> 1) and (Sub[P - 1] <> '\') then Exit;
+  Result := (Length(Sub) = P + Length(Prefix) - 1) or
+            (Sub[P + Length(Prefix)] = '\');
+end;
+
+function LeftHasPath(const Path: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to LeftCount - 1 do
+    if CompareText(LeftPath[I], Path) = 0 then begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+procedure AddLeft(const Path, DisplayLabel, RegSub, RegVal: String;
+  Root, Kind: Integer; Safe: Boolean);
 var
   N: Integer;
 begin
-  if LeftCount >= LEFT_MAX_ITEMS then Exit;
+  if (LeftCount >= LEFT_MAX_ITEMS) or LeftHasPath(Path) then Exit;
   N := LeftCount;
   SetArrayLength(LeftPath, N + 1);
   SetArrayLength(LeftKind, N + 1);
   SetArrayLength(LeftSafe, N + 1);
+  SetArrayLength(LeftRoot, N + 1);
+  SetArrayLength(LeftRegSub, N + 1);
+  SetArrayLength(LeftRegVal, N + 1);
+  SetArrayLength(LeftLabel, N + 1);
   LeftPath[N] := Path;
   LeftKind[N] := Kind;
   LeftSafe[N] := Safe;
+  LeftRoot[N] := Root;
+  LeftRegSub[N] := RegSub;
+  LeftRegVal[N] := RegVal;
+  LeftLabel[N] := DisplayLabel;
   LeftCount := N + 1;
+end;
+
+procedure AddLeftFs(const Path, DisplayLabel: String; Kind: Integer; Safe: Boolean);
+begin
+  AddLeft(Path, DisplayLabel, '', '', 0, Kind, Safe);
+end;
+
+procedure AddLeftReg(const Path, DisplayLabel, RegSub, RegVal: String;
+  Root, Kind: Integer; Safe: Boolean);
+begin
+  AddLeft(Path, DisplayLabel, RegSub, RegVal, Root, Kind, Safe);
+end;
+
+function TryExpand(const Constant: String): String;
+begin
+  try
+    Result := ExpandConstant(Constant);
+  except
+    Result := '';
+  end;
 end;
 
 procedure ScanAppDir(const Dir: String; Depth: Integer);
@@ -134,16 +200,22 @@ begin
       if (FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then Continue;
       Full := Dir + '\' + Name;
       if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then begin
-        // Directories may contain user data: list unchecked, never delete blindly. 
-        AddLeft(Full, LEFT_FILE, False);
+        // Directories may contain user data: list unchecked, never delete blindly.
+        AddLeftFs(Full, 'directory (possible user data)', LEFT_FILE, False);
         ScanAppDir(Full, Depth + 1);
       end else begin
-        // Inno Setup owns its own unins***.exe/dat/msg files. 
+        // Inno Setup owns its own unins***.exe/dat/msg files.
         if (CompareText(Copy(Name, 1, 5), 'unins') = 0) and
            ((CompareText(ExtractFileExt(Name), '.exe') = 0) or
             (CompareText(ExtractFileExt(Name), '.dat') = 0) or
             (CompareText(ExtractFileExt(Name), '.msg') = 0)) then Continue;
-        AddLeft(Full, LEFT_FILE, True);
+        // Only the two installed executables are verified app-owned files.
+        // Any other file may be user configuration or documents: unchecked.
+        if (CompareText(Name, '{#GuiExe}') = 0) or
+           (CompareText(Name, '{#CliExe}') = 0) then
+          AddLeftFs(Full, 'installed executable', LEFT_FILE, True)
+        else
+          AddLeftFs(Full, 'uncertain file (possible user data)', LEFT_FILE, False);
       end;
     until not FindNext(FindRec);
   finally
@@ -151,20 +223,21 @@ begin
   end;
 end;
 
-procedure ScanShortcutDir(const Dir, AppDir: String; Wsh: Variant);
+procedure ScanShortcutDir(const Dir, AppDir, UserTag: String; Wsh: Variant);
 var
   FindRec: TFindRec;
   Full, Target: String;
   Link: Variant;
 begin
-  if not DirExists(Dir) then Exit;
+  if (Dir = '') or (not DirExists(Dir)) then Exit;
   if not FindFirst(Dir + '\*', FindRec) then Exit;
   try
     repeat
       if (FindRec.Name = '.') or (FindRec.Name = '..') then Continue;
+      if (FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then Continue;
       Full := Dir + '\' + FindRec.Name;
       if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then begin
-        ScanShortcutDir(Full, AppDir, Wsh);
+        ScanShortcutDir(Full, AppDir, UserTag, Wsh);
         Continue;
       end;
       if CompareText(ExtractFileExt(Full), '.lnk') <> 0 then Continue;
@@ -176,67 +249,90 @@ begin
         Continue;
       end;
       if LeftUnderApp(Target, AppDir) then
-        AddLeft(Full, LEFT_SHORTCUT, True);
+        AddLeftFs(Full, 'shortcut into {app}' + UserTag, LEFT_SHORTCUT, True);
     until not FindNext(FindRec);
   finally
     FindClose(FindRec);
   end;
 end;
 
-procedure ScanRegHive(RootKey: Integer; const HiveLabel: String);
+procedure ScanProfileShortcuts(const ProfileDir, AppDir, UserTag: String; Wsh: Variant);
+begin
+  if ProfileDir = '' then Exit;
+  ScanShortcutDir(ProfileDir + '\Desktop', AppDir, UserTag, Wsh);
+  ScanShortcutDir(ProfileDir + '\AppData\Roaming\Microsoft\Windows\Start Menu\Programs',
+    AppDir, UserTag, Wsh);
+end;
+
+procedure ScanRegHiveAt(Root: Integer; const HivePath, HiveLabel: String);
 var
   Names: TArrayOfString;
   I, N: Integer;
-  Sub: String;
+  Sub, RegSub, Display: String;
 begin
-  if RegGetValueNames(RootKey, '{#RegKey}', Names) then begin
+  RegSub := '{#RegKey}';
+  if HivePath <> '' then RegSub := HivePath + '\' + RegSub;
+  Display := HiveLabel + '\{#RegKey}';
+  if RegGetValueNames(Root, RegSub, Names) then begin
     N := GetArrayLength(Names);
     for I := 0 to N - 1 do
       // Values directly under {#RegKey} belong to {#AppName} itself.
-      AddLeft(HiveLabel + '\{#RegKey}\' + Names[I] + ' [value]', LEFT_REGVALUE, True);
+      AddLeftReg(Display + '\' + Names[I] + ' [value]',
+        'registry value', RegSub, Names[I], Root, LEFT_REGVALUE, True);
   end;
-  if RegGetSubkeyNames(RootKey, '{#RegKey}', Names) then begin
+  if RegGetSubkeyNames(Root, RegSub, Names) then begin
     N := GetArrayLength(Names);
     for I := 0 to N - 1 do begin
       Sub := Names[I];
-      // Recovery records are never scanned for deletion. 
+      // Recovery records are never scanned for deletion in any hive.
       if CompareText(Sub, 'Recovery') = 0 then Continue;
-      // Subkeys can hold restart/pending state: list unchecked. 
-      AddLeft(HiveLabel + '\{#RegKey}\' + Sub, LEFT_REGKEY, False);
+      // Subkeys can hold restart/pending or user state: list unchecked.
+      AddLeftReg(Display + '\' + Sub,
+        'registry subkey (uncertain state)', RegSub + '\' + Sub, '',
+        Root, LEFT_REGKEY, False);
     end;
   end;
 end;
 
-procedure ScanRunValues(const GuiPath: String);
+procedure ScanRunValuesAt(Root: Integer; const HivePath, HiveLabel, GuiPath: String);
 var
   Names: TArrayOfString;
   I, N: Integer;
-  Val, Target: String;
+  RunSub, Display, Val, Target: String;
 begin
-  if not RegGetValueNames(HKEY_CURRENT_USER,
-       'Software\Microsoft\Windows\CurrentVersion\Run', Names) then Exit;
+  RunSub := 'Software\Microsoft\Windows\CurrentVersion\Run';
+  if HivePath <> '' then RunSub := HivePath + '\' + RunSub;
+  Display := HiveLabel + '\Software\Microsoft\Windows\CurrentVersion\Run';
+  if not RegGetValueNames(Root, RunSub, Names) then Exit;
   N := GetArrayLength(Names);
   for I := 0 to N - 1 do begin
     Val := Names[I];
-    if not RegQueryStringValue(HKEY_CURRENT_USER,
-         'Software\Microsoft\Windows\CurrentVersion\Run', Val, Target) then Continue;
+    if not RegQueryStringValue(Root, RunSub, Val, Target) then Continue;
     if (CompareText(Target, GuiPath) = 0) or
        ((Length(Target) > Length(GuiPath)) and
         (Target[Length(GuiPath) + 1] = ' ') and
         (CompareText(Copy(Target, 1, Length(GuiPath)), GuiPath) = 0)) then
-      AddLeft('HKCU\Software\Microsoft\Windows\CurrentVersion\Run\' + Val +
-        ' [value]', LEFT_REGVALUE, True);
+      AddLeftReg(Display + '\' + Val + ' [value]',
+        'Run entry targeting installed executable', RunSub, Val,
+        Root, LEFT_REGVALUE, True);
   end;
 end;
 
 procedure CollectLeftovers;
 var
-  AppDir, GuiPath: String;
+  AppDir, GuiPath, SID, ProfilePath, UserName, UserTag, HiveLabel: String;
+  SIDs: TArrayOfString;
+  I, N: Integer;
   Wsh: Variant;
+  HaveWsh: Boolean;
 begin
   SetArrayLength(LeftPath, 0);
   SetArrayLength(LeftKind, 0);
   SetArrayLength(LeftSafe, 0);
+  SetArrayLength(LeftRoot, 0);
+  SetArrayLength(LeftRegSub, 0);
+  SetArrayLength(LeftRegVal, 0);
+  SetArrayLength(LeftLabel, 0);
   LeftCount := 0;
   AppDir := ExpandConstant('{app}');
   GuiPath := ExpandConstant('{app}\{#GuiExe}');
@@ -244,43 +340,83 @@ begin
   // (a) remaining files under {app}
   if DirExists(AppDir) then ScanAppDir(AppDir, 0);
 
-  // (b) Desktop / Start Menu / Startup shortcuts targeting {app}
+  // (b) common Desktop / Start Menu / Startup shortcuts targeting {app}
+  HaveWsh := False;
   try
     Wsh := CreateOleObject('WScript.Shell');
-    ScanShortcutDir(ExpandConstant('//autodesktop'), AppDir, Wsh);
-    ScanShortcutDir(ExpandConstant('//commondesktop'), AppDir, Wsh);
-    ScanShortcutDir(ExpandConstant('//autoprograms'), AppDir, Wsh);
-    ScanShortcutDir(ExpandConstant('//commonprograms'), AppDir, Wsh);
-    ScanShortcutDir(ExpandConstant('//userstartup'), AppDir, Wsh);
-    ScanShortcutDir(ExpandConstant('//commonstartup'), AppDir, Wsh);
+    HaveWsh := True;
   except
-    // Shell COM unavailable: shortcuts are simply skipped, never guessed. 
+    // Shell COM unavailable: shortcuts are simply skipped, never guessed.
+  end;
+  if HaveWsh then begin
+    ScanShortcutDir(TryExpand('{autodesktop}'), AppDir, '', Wsh);
+    ScanShortcutDir(TryExpand('{commondesktop}'), AppDir, '', Wsh);
+    ScanShortcutDir(TryExpand('{autoprograms}'), AppDir, '', Wsh);
+    ScanShortcutDir(TryExpand('{commonprograms}'), AppDir, '', Wsh);
+    ScanShortcutDir(TryExpand('{userstartup}'), AppDir, '', Wsh);
+    ScanShortcutDir(TryExpand('{commonstartup}'), AppDir, '', Wsh);
   end;
 
-  // (c) HKCU/HKLM {#RegKey}, always preserving Recovery
-  ScanRegHive(HKEY_CURRENT_USER, 'HKCU');
-  ScanRegHive(HKEY_LOCAL_MACHINE, 'HKLM');
-
-  // (d) HKCU Run value pointing to {app}{#GuiExe}
-  ScanRunValues(GuiPath);
+  // (c) HKLM and every loaded user SID under HKEY_USERS. PrivilegesRequired=admin
+  //     makes HKCU point at the elevating admin, not the everyday user, so the
+  //     user hives are enumerated explicitly and labeled with SID/user.
+  ScanRegHiveAt(HKEY_LOCAL_MACHINE, '', 'HKLM');
+  ScanRunValuesAt(HKEY_LOCAL_MACHINE, '', 'HKLM', GuiPath);
+  if RegGetSubkeyNames(HKEY_USERS, '', SIDs) then begin
+    N := GetArrayLength(SIDs);
+    for I := 0 to N - 1 do begin
+      SID := SIDs[I];
+      if SID = '.DEFAULT' then Continue;
+      if Copy(SID, Length(SID) - 7, 8) = '_Classes' then Continue;
+      UserName := '';
+      ProfilePath := '';
+      RegQueryStringValue(HKEY_USERS, SID + '\Volatile Environment',
+        'USERNAME', UserName);
+      RegQueryStringValue(HKEY_USERS, SID + '\Volatile Environment',
+        'USERPROFILE', ProfilePath);
+      if ProfilePath = '' then
+        RegQueryStringValue(HKEY_LOCAL_MACHINE,
+          'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + SID,
+          'ProfileImagePath', ProfilePath);
+      if (UserName = '') and (ProfilePath <> '') then
+        UserName := ExtractFileName(ProfilePath);
+      UserTag := '';
+      HiveLabel := 'HKU\' + SID;
+      if UserName <> '' then begin
+        UserTag := ' [' + UserName + ']';
+        HiveLabel := HiveLabel + UserTag;
+      end;
+      ScanRegHiveAt(HKEY_USERS, SID, HiveLabel);
+      ScanRunValuesAt(HKEY_USERS, SID, HiveLabel, GuiPath);
+      // (d) per-user profile Desktop and Start Menu shortcut roots
+      if HaveWsh then ScanProfileShortcuts(ProfilePath, AppDir, UserTag, Wsh);
+    end;
+  end;
 end;
 
 procedure RemoveLeftover(Index: Integer; Force: Boolean; var Deleted, Scheduled, Skipped: Integer);
 var
-  Path, HiveLabel, Sub, Val: String;
+  Path, Val: String;
   Root: Integer;
-  P: Integer;
+  SavedAttr: LongWord;
+  HadAttr: Boolean;
 begin
   Path := LeftPath[Index];
   try
     case LeftKind[Index] of
       LEFT_FILE, LEFT_SHORTCUT: begin
+        HadAttr := False;
+        SavedAttr := 0;
         if FileExists(Path) then begin
-          SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
+          SavedAttr := GetFileAttributesW(Path);
+          HadAttr := SavedAttr <> INVALID_FILE_ATTRIBUTES;
+          if HadAttr then SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
           if DeleteFile(Path) then begin
             Inc(Deleted);
             Exit;
           end;
+          // Deletion failed: restore the original attributes before any fallback.
+          if HadAttr then SetFileAttributesW(Path, SavedAttr);
         end else if DirExists(Path) then begin
           if RemoveDir(Path) then begin
             Inc(Deleted);
@@ -290,38 +426,25 @@ begin
           Inc(Skipped);
           Exit;
         end;
-        if Force then begin
-          if FileExists(Path) then begin
-            try
-              RestartReplace(Path, '');
-              Inc(Scheduled);
-              Exit;
-            except
-            end;
+        if Force and FileExists(Path) then begin
+          try
+            RestartReplace(Path, '');
+            Inc(Scheduled);
+            Exit;
+          except
           end;
         end;
         Inc(Skipped);
       end;
       LEFT_REGVALUE, LEFT_REGKEY: begin
-        // Never touch the Recovery subtree or the {#RegKey} parent itself.
-        HiveLabel := Copy(Path, 1, 4);
-        if HiveLabel = 'HKCU' then Root := HKEY_CURRENT_USER
-        else if HiveLabel = 'HKLM' then Root := HKEY_LOCAL_MACHINE
-        else begin Inc(Skipped); Exit; end;
-        Sub := Copy(Path, 6, MaxInt);
-        P := Length(Sub);
-        while (P > 0) and (Sub[P] <> '\') do Dec(P);
+        // Never touch the Recovery subtree or the {#RegKey} parent itself, in any hive.
+        if IsRecoveryPath(LeftRegSub[Index]) then begin Inc(Skipped); Exit; end;
+        Root := LeftRoot[Index];
         if LeftKind[Index] = LEFT_REGVALUE then begin
-          Val := Copy(Sub, P + 1, MaxInt);
-          Delete(Sub, P, MaxInt);
-          Val := Copy(Val, 1, Length(Val) - 8); // strip ' [value]' 
-          if CompareText(Sub, '{#RegKey}\Recovery') = 0 then begin Inc(Skipped); Exit; end;
-          if RegDeleteValue(Root, Sub, Val) then Inc(Deleted) else Inc(Skipped);
+          Val := LeftRegVal[Index];
+          if RegDeleteValue(Root, LeftRegSub[Index], Val) then Inc(Deleted) else Inc(Skipped);
         end else begin
-          if (CompareText(Sub, '{#RegKey}\Recovery') = 0) or
-             (CompareText(Copy(Sub, 1, Length('{#RegKey}\Recovery') + 1),
-              '{#RegKey}\Recovery\') = 0) then begin Inc(Skipped); Exit; end;
-          if RegDeleteKeyIncludingSubkeys(Root, Sub) then Inc(Deleted) else Inc(Skipped);
+          if RegDeleteKeyIncludingSubkeys(Root, LeftRegSub[Index]) then Inc(Deleted) else Inc(Skipped);
         end;
       end;
     end;
@@ -330,7 +453,7 @@ begin
   end;
 end;
 
-procedure ApplyDeletion(CheckList: TNewCheckListBox; ForceAll, ForceSelected: Boolean);
+procedure ApplyDeletion(CheckList: TNewCheckListBox; ForceSelected: Boolean);
 var
   I, Deleted, Scheduled, Skipped: Integer;
   Msg: String;
@@ -339,17 +462,16 @@ begin
   Scheduled := 0;
   Skipped := 0;
   for I := 0 to LeftCount - 1 do
-    if ForceAll or CheckList.Checked[I] then
-      RemoveLeftover(I, ForceAll or (AllowForce and ForceSelected and CheckList.Checked[I]),
-        Deleted, Scheduled, Skipped);
+    if CheckList.Checked[I] then
+      RemoveLeftover(I, AllowForce and ForceSelected, Deleted, Scheduled, Skipped);
 
   Msg := 'Leftover cleanup finished.' #13#10 #13#10 +
     'Deleted now: ' + IntToStr(Deleted) + #13#10 +
     'Scheduled for deletion on restart: ' + IntToStr(Scheduled) + #13#10 +
     'Skipped or still locked: ' + IntToStr(Skipped) + #13#10 #13#10 +
     'Protected and never touched:' #13#10 +
-    '  {#RegKey}\Recovery (recovery records)' #13#10 +
-    '  Unchecked subdirectories and subkeys (possible user data or state)';
+    '  {#RegKey}\Recovery in every hive (recovery records)' #13#10 +
+    '  All unchecked items (possible user data or state)';
   MsgBox(Msg, mbInformation, MB_OK);
 end;
 
@@ -364,10 +486,16 @@ begin
 end;
 
 procedure ReviewListClick(Sender: TObject);
+var
+  N: Integer;
 begin
   // Checkbox toggles and list clicks refresh the explicit "Delete selected (N)" label.
-  if (ReviewListBox <> nil) and (ReviewDeleteButton <> nil) then
-    ReviewDeleteButton.Caption := 'Delete selected (' + IntToStr(CountChecked(ReviewListBox)) + ')';
+  if (ReviewListBox <> nil) and (ReviewDeleteButton <> nil) then begin
+    N := CountChecked(ReviewListBox);
+    ReviewDeleteButton.Caption := 'Delete selected (' + IntToStr(N) + ')';
+    if ReviewForceButton <> nil then
+      ReviewForceButton.Caption := 'Force selected (' + IntToStr(N) + ') (restart)';
+  end;
 end;
 
 procedure RunLeftoverCleanup;
@@ -400,14 +528,14 @@ begin
     ForceCheck.Left := ScaleX(20);
     ForceCheck.Top := ScaleY(52);
     ForceCheck.Width := ScaleX(420);
-    ForceCheck.Caption := 'Include forced batch removal for locked files (delete on restart)';
+    ForceCheck.Caption := 'Allow forced batch removal for locked files (checked items only)';
 
     CountLabel := TNewStaticText.Create(OptForm);
     CountLabel.Parent := OptForm;
     CountLabel.Left := ScaleX(20);
     CountLabel.Top := ScaleY(88);
     CountLabel.Width := ScaleX(420);
-    CountLabel.Caption := 'Optional: skipping leaves untouched leftovers on this PC.';
+    CountLabel.Caption := 'Optional: skipping leaves untouched leftovers on this PC. Unchecked items are never deleted.';
 
     BtnDelete := TNewButton.Create(OptForm);
     BtnDelete.Parent := OptForm;
@@ -445,7 +573,7 @@ begin
 
   if LeftCount = 0 then begin
     MsgBox('No leftover files, shortcuts or registry entries were found.' #13#10 #13#10 +
-      'Protected and never touched: {#RegKey}\Recovery (recovery records).',
+      'Protected and never touched: {#RegKey}\Recovery in every hive (recovery records).',
       mbInformation, MB_OK);
     Exit;
   end;
@@ -461,7 +589,7 @@ begin
     CountLabel.Caption := 'Found ' + IntToStr(LeftCount) + ' items: ' +
       IntToStr(SafeMatches) + ' verified (checked), ' +
       IntToStr(UncertainMatches) + ' uncertain (unchecked).' #13#10 +
-      'Protected: {#RegKey}\Recovery and unchecked user data / state.';
+      'Unchecked items are NEVER deleted. Protected: {#RegKey}\Recovery in every hive.';
 
     List := TNewCheckListBox.Create(ReviewForm);
     List.Parent := ReviewForm;
@@ -474,21 +602,15 @@ begin
     List.OnClickCheck := @ReviewListClick;
     ReviewListBox := List;
 
-    for I := 0 to LeftCount - 1 do begin
-      case LeftKind[I] of
-        LEFT_FILE: List.AddCheckBox(LeftPath[I], 'remaining file/folder', 0, LeftSafe[I], True, False, False, nil);
-        LEFT_SHORTCUT: List.AddCheckBox(LeftPath[I], 'shortcut into {app}', 0, LeftSafe[I], True, False, False, nil);
-        LEFT_REGVALUE: List.AddCheckBox(LeftPath[I], 'registry value', 0, LeftSafe[I], True, False, False, nil);
-        LEFT_REGKEY: List.AddCheckBox(LeftPath[I], 'registry subkey', 0, LeftSafe[I], True, False, False, nil);
-      end;
-    end;
+    for I := 0 to LeftCount - 1 do
+      List.AddCheckBox(LeftPath[I], LeftLabel[I], 0, LeftSafe[I], True, False, False, nil);
 
     ReviewForceCheck := TNewCheckBox.Create(ReviewForm);
     ReviewForceCheck.Parent := ReviewForm;
     ReviewForceCheck.Left := ScaleX(16);
     ReviewForceCheck.Top := ScaleY(358);
     ReviewForceCheck.Width := ScaleX(608);
-    ReviewForceCheck.Caption := 'Force selected items (schedule locked files for deletion on restart)';
+    ReviewForceCheck.Caption := 'Force selected items (schedule locked files for deletion on restart; unchecked items stay protected)';
     ReviewForceCheck.Enabled := AllowForce;
     ReviewForceCheck.Checked := False;
 
@@ -506,9 +628,10 @@ begin
     BtnForce.Left := ScaleX(495);
     BtnForce.Top := ScaleY(392);
     BtnForce.Width := ScaleX(130);
-    BtnForce.Caption := 'Force remove all';
+    BtnForce.Caption := 'Force selected (' + IntToStr(SafeMatches) + ') (restart)';
     BtnForce.Enabled := AllowForce;
     BtnForce.ModalResult := mrYes;
+    ReviewForceButton := BtnForce;
 
     BtnCancel := TNewButton.Create(ReviewForm);
     BtnCancel.Parent := ReviewForm;
@@ -528,21 +651,28 @@ begin
       if ReviewForceCheck.Checked then
         ConfirmMsg := 'Force-delete selected (' + IntToStr(SafeCount) + ') leftover items?' #13#10 +
           'Locked files will be scheduled for deletion on the next Windows restart.' #13#10 +
-          'Unchecked items are never removed.' #13#10 +
-          'Protected {#RegKey}\Recovery records will not be deleted.'
+          'Unchecked items are NEVER removed.' #13#10 +
+          'Protected {#RegKey}\Recovery records in every hive will not be deleted.'
       else
         ConfirmMsg := 'Delete selected (' + IntToStr(SafeCount) + ') leftover items?' #13#10 +
-          'Protected {#RegKey}\Recovery records will not be deleted.';
+          'Unchecked items are NEVER removed.' #13#10 +
+          'Protected {#RegKey}\Recovery records in every hive will not be deleted.';
       if MsgBox(ConfirmMsg, mbConfirmation, MB_YESNO) = IDYES then
-        ApplyDeletion(List, False, ReviewForceCheck.Checked)
+        ApplyDeletion(List, ReviewForceCheck.Checked)
       else
         MsgBox('Deletion cancelled. No leftovers were removed.', mbInformation, MB_OK);
     end else if Res = mrYes then begin
-      if MsgBox('Force remove all (' + IntToStr(LeftCount) + ') listed items?' #13#10 #13#10 +
+      SafeCount := CountChecked(List);
+      if SafeCount = 0 then begin
+        MsgBox('Nothing selected. No leftovers were removed.', mbInformation, MB_OK);
+        Exit;
+      end;
+      if MsgBox('Force-selected (' + IntToStr(SafeCount) + ') leftover items?' #13#10 #13#10 +
           'Locked files will be scheduled for deletion on the next Windows restart.' #13#10 +
-          'Protected {#RegKey}\Recovery records will still be preserved.',
+          'Unchecked items are NEVER removed (possible user data or state).' #13#10 +
+          'Protected {#RegKey}\Recovery records in every hive will not be deleted.',
           mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-        ApplyDeletion(List, True, False)
+        ApplyDeletion(List, True)
       else
         MsgBox('Forced removal cancelled. No leftovers were removed.', mbInformation, MB_OK);
     end else
@@ -550,6 +680,7 @@ begin
   finally
     ReviewListBox := nil;
     ReviewDeleteButton := nil;
+    ReviewForceButton := nil;
     ReviewForm.Free;
   end;
 end;

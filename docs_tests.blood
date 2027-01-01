@@ -237,3 +237,64 @@ test "post-removal auto scan is optional and never auto-deletes (blocker fix)" {
         assert ui.contains("if begin_clean_busy(mut s)")
     }
 }
+
+test "documentation capture carve-out stays bounded (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let law = read_repo_file("docs/DESIGN-LAW.md")?
+        assert law.contains("Bounded carve-out: `--screenshot-dir` documentation capture")
+        assert law.contains("deterministic generic")
+        assert law.contains("no ARP/Store enumeration")
+        assert law.contains("no removal, scan, trace, or host state mutation")
+        assert law.contains("does **not** count toward the owner-driven real-app verification passes")
+        assert law.contains("the fixture ban on behavior verification stays intact")
+        // Law 4 and item 4 remain untouched.
+        assert law.contains("Deletion requires evidence beyond a name match: registration, path, or")
+        assert law.contains("Real-app GUI passes are driven by")
+        let main = read_repo_file("main.blood")?
+        assert main.contains("--screenshot-dir")
+        assert main.contains("return run_capture_gui(dir)")
+        let ui = read_repo_file("ui.blood")?
+        assert ui.contains("pub fn capture_fixture_apps() -> Vec<AppEntry>")
+        assert ui.contains("ui.Window.screenshot(w, shot)")
+        assert ui.contains("WinNativeSys.info_capture(")
+        let native = read_repo_file("native_chrome.blood")?
+        assert native.contains("fn info_capture(")
+        assert native.contains("= \"bleek_panel_capture\"")
+    }
+}
+
+test "bug-hunt P1/P2 UI fixes stay wired (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let ui = read_repo_file("ui.blood")?
+        // Item 5: drag gate on all UI-thread ticks, one deferred refresh on exit.
+        assert ui.contains("WinNativeSys.is_moving() > 0 { s.deferred_refresh = true; return }")
+        assert ui.contains("if !s.store_loading || WinNativeSys.is_moving() > 0 { return }")
+        assert ui.contains("drag_tick_decision(s, WinNativeSys.is_moving(), true)")
+        assert ui.contains("state.icon_tick && WinNativeSys.is_moving() == 0")
+        assert ui.contains("state.size_tick && WinNativeSys.is_moving() == 0")
+        assert ui.contains("cmds.send(UiMsg.SilentRefresh)")
+        // Item 9: Escape / Clear selection disarm the armed Force batch confirm.
+        assert ui.contains("UiMsg.MenuClose => {\n            disarm_batch_confirm(mut s)")
+        assert ui.contains("else if id == 6u8 { disarm_batch_confirm(mut s);")
+        // Item 14: caption close uses CREAM on DEEPRED (5.20:1).
+        assert ui.contains("color: .Some(CREAM),\n        hover_color: .Some(CREAM),")
+        // Items 3 & 4: measured clipping and flat button focus feedback.
+        assert ui.contains("pub fn clip_measured(")
+        assert ui.contains("clip_to_px(mut v, info, v.width() - 448.0") == false
+        assert ui.contains("pub fn flat_btn_tokens(")
+        assert ui.contains("inherit_hover: true")
+        let main = read_repo_file("ui_main.blood")?
+        // Item 6: status bar clips to real control widths.
+        assert main.contains("fn status_controls_w(")
+        assert main.contains("bg: .Some(TILE), clip_children: true")
+        assert main.contains("v.width() - 448.0") == false
+        let depth = read_repo_file("ui_depth.blood")?
+        // Items 7, 15, 17: step band clipping, delete button width, header budget.
+        assert depth.contains("let budget = v.width() - 24.0")
+        assert depth.contains("clip_to_px(mut v, title, budget")
+        assert depth.contains("clip_to_px(mut v, sub, budget")
+        assert depth.contains("\"d-delete\", delete_label, ui.Sizing.Fixed { pt: 192.0 }")
+        assert depth.contains("clip_to_px(mut v, a.name, w - 60.0")
+        assert depth.contains("clip_to_px(mut v, sub, w - 60.0")
+    }
+}

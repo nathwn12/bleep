@@ -2,26 +2,28 @@
 
 Final measured audit for the Bleek 1.0.0 candidate built with `build.ps1` and compiled with Inno Setup 6.7.4 (`ISCC`, 0 warnings). All three artifacts are `NotSigned`; SmartScreen may warn.
 
-**Platform:** Windows 10/11 x64 only. The installer enforces `MinVersion=10.0` and `ArchitecturesAllowed=x64compatible`; the portable build enforces Windows 10+ x64 at runtime via the native `osguard.c` guard. Static inspection does not establish compatibility on every supported Windows configuration.
+**Platform:** Windows 10 1607 (build 14393)+ or Windows 11 x64 (AMD64 runtime). `bleek.conf` sets `min_os = "10.0.14393"`; the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable build's native `osguard.c` guard requires an AMD64 process on build >= 14393 (refusing non-AMD64 with a clear message). `ArchitecturesAllowed=x64compatible` permits ARM64-with-x64-emulation installs, but the supported runtime is x64 only. Static inspection does not establish compatibility on every supported Windows configuration.
 
 ## Measured artifacts
 
 | File | Bytes | SHA-256 | PE arch / subsystem | VersionInfo | Authenticode |
 | --- | ---: | --- | --- | --- | --- |
-| `bleek.exe` (portable GUI) | 3,418,624 | `48CF92F7DCD9CAA602E1E69BA25BCB946EFACEB433053490A27EA2E995F69E5F` | AMD64 / Windows GUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=1.0.0.0, ProductVersion=1.0.0.0, InternalName=bleek, OriginalFilename=bleek.exe | `NotSigned` |
-| `bleek-cli.exe` (console) | 3,418,624 | `017ECB7AC393F54BB2A65B43777D6685DCBFD1D1119C771CD4C351005250A514` | AMD64 / Windows CUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=1.0.0.0, ProductVersion=1.0.0.0, InternalName=bleek, OriginalFilename=bleek.exe | `NotSigned` |
-| `bleek-setup-1.0.0.exe` (installer) | 3,409,218 | `DC15579242B383E6AD4F42D2937FB2D94FCB4130F6CDCF69600698EDDB58D9CA` | i386 GUI stub / x64 payload | ProductName=Bleek, ProductVersion=1.0.0, FileVersion=1.0.0.0, CompanyName=nathwn12 | `NotSigned` |
+| `Desktop\bleek\bleek.exe` (portable GUI) | 3,455,488 | `5DC162EB80F8890E2DC605A28812F6E61B73477BD94B860CB9E0587C44D0BAE7` | AMD64 / Windows GUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=1.0.0.0, ProductVersion=1.0.0.0, InternalName=bleek, OriginalFilename=bleek.exe | `NotSigned` |
+| `Desktop\bleek\bleek-cli.exe` (console) | 3,455,488 | `667009BD35E896E96FE0F4C41E4F2199C977F329EF5A8D5B9F420D04279EC0E6` | AMD64 / Windows CUI | ProductName=Bleek, FileDescription=Bleek uninstaller, FileVersion=1.0.0.0, ProductVersion=1.0.0.0, InternalName=bleek, OriginalFilename=bleek-cli.exe | `NotSigned` |
+| `Desktop\bleek\bleek-setup-1.0.0.exe` (installer) | 3,424,288 | `EFB72BDEA28E6D56C5EC6497C1EDD978807DF53C27A59F8D114527C956CF8641` | i386 GUI stub / x64 payload | ProductName=Bleek, FileDescription=Bleek Setup, FileVersion=1.0.0.0, ProductVersion=1.0.0, CompanyName=nathwn12 | `NotSigned` |
 
-The setup edition is built from `installer/bleek.iss`, which includes `generated/installer.inc.iss`.
+The GUI and CLI PE resources now carry their own distinct `OriginalFilename` (`bleek.exe` vs `bleek-cli.exe`), while sharing ProductName, FileDescription, FileVersion, ProductVersion and InternalName. The x64 payloads embedded by ISCC in `bleek-setup-1.0.0.exe` match the corresponding repo-root and `Desktop\bleek\` hashes of `bleek.exe` and `bleek-cli.exe` above.
+
+Local test builds deliver all three artifacts together in `Desktop\bleek\` (the config's `name` folder): `build.ps1` copies both executables there with forced overwrite, and `ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleek" installer\bleek.iss` writes the setup edition into the same folder. The setup edition is built from `installer/bleek.iss`, which includes `generated/installer.inc.iss`.
 
 Reproduce with:
 
 ```powershell
-$assets = @('.\bleek.exe', '.\bleek-cli.exe', '.\bleek-setup-1.0.0.exe')
+$assets = @("$env:USERPROFILE\Desktop\bleek\bleek.exe", "$env:USERPROFILE\Desktop\bleek\bleek-cli.exe", "$env:USERPROFILE\Desktop\bleek\bleek-setup-1.0.0.exe")
 Get-FileHash $assets -Algorithm SHA256
 Get-Item $assets | Select-Object Name, Length, VersionInfo
 Get-AuthenticodeSignature $assets | Select-Object Path, Status
-llvm-readobj --file-headers --coff-imports --coff-resources .\bleek.exe
+llvm-readobj --file-headers --coff-imports --coff-resources "$env:USERPROFILE\Desktop\bleek\bleek.exe"
 ```
 
 ## Config-driven identity check
@@ -30,7 +32,7 @@ All product identity — name, display name, version, publisher, description, Ap
 
 - `name=bleek`, `display=Bleek`, `version=1.0.0`, `publisher=nathwn12`, `description=Bleek uninstaller`
 - `app_id=23D82AF3-F962-431C-9266-22AC35F17256`, `registry_key=Software\Bleek`, `mutex=BleekSingleInstance`
-- `gui_exe=bleek.exe`, `cli_exe=bleek-cli.exe`, `support=Windows 10/11 x64`, `min_os=10.0`, `arch=x64compatible`
+- `gui_exe=bleek.exe`, `cli_exe=bleek-cli.exe`, `support=Windows 10/11 x64` (display label), `min_os=10.0.14393`, `arch=x64compatible` — enforced floor: Windows 10 1607 (build 14393)+ or Windows 11 x64 on AMD64
 
 Portable file and product versions are stamped from `$($c.version).0` by `rcedit.exe`; the setup edition uses the generated `AppName`, `AppVersion`, `VersionInfoVersion`, `AppId`, `AppMutex`, `MinVersion`, `ArchitecturesAllowed` and `RegKey`. No brand, version, AppId, registry path or install path is hardcoded.
 
@@ -38,7 +40,7 @@ Portable file and product versions are stamped from `$($c.version).0` by `rcedit
 
 - `blood check` — ok
 - `blood lint` — 0 errors / 0 warnings
-- `blood test` — 268 passed / 0 failed / 0 refused
+- `blood test` — 279 passed / 0 failed / 0 refused
 - `pwsh -File .\build.ps1` — ok
 - `ISCC` (Inno Setup 6.7.4) — 0 warnings
 - Verification harness — `VERIFY-BLEEK PASS passed=55 failed=0`, including a disposable forced-batch + leftover-scan fixture (`traced=6 cleaned=6`, sentinel files survived, no lingering Recovery keys)
@@ -47,13 +49,13 @@ Portable file and product versions are stamped from `$($c.version).0` by `rcedit
 
 The post-removal **in-depth leftover scan is optional** — a GUI setting that is on by default and can be disabled. When enabled, **all detected matches start selected; possible-tier matches are visually marked.** Review paths and clear anything you want to keep before choosing **Delete selected (N)**. **Checked leftovers are never deleted automatically**; no leftover is removed without that explicit confirmation. Cleanup proceeds without individual prompts once confirmed.
 
-The installer's uninstaller additionally offers an **optional in-depth leftover scan** of its own installation (remaining files, shortcuts pointing into the install directory, product registry values/subkeys and HKCU Run entries). Verified items start checked, uncertain items (subdirectories and subkeys that may hold user data or state) start unchecked, and `Software\Bleek\Recovery` records are always preserved. Checked items are deleted only after explicit **Delete selected (N)** confirmation; **Force remove all** offers forced batch removal with locked files scheduled for deletion on restart after its own confirmation.
+The installer's uninstaller additionally offers an **optional in-depth leftover scan** of its own installation. Only the two installed executables (`bleek.exe` and `bleek-cli.exe`) in `{app}` start checked; every other file and directory under `{app}` (possible user data) and registry subkeys that may hold state start unchecked, and **unchecked items are never deleted**, including in forced mode. Original file attributes are restored if deletion is skipped or fails. Verified matches (shortcuts pointing into `{app}`, direct product registry values and `Run` values pointing to `{app}\bleek.exe`) start checked. The scan covers `HKLM` plus every loaded user SID under `HKEY_USERS` (labeled `HKU\<SID> [username]`), per-user profile Desktop and Start Menu Programs shortcuts, and `Run` values in each hive; `Software\Bleek\Recovery` is protected in every hive. Only currently loaded user hives and profile Desktop/Start Menu Programs folders are scanned; offline profiles and redirected OneDrive-known-folder locations are not resolved separately. Checked items are deleted only after explicit **Delete selected (N)** confirmation; **Force selected (N) (restart)** offers forced batch removal of checked items with locked files scheduled for deletion on restart via `RestartReplace` after its own confirmation.
 
-**Force Removal** (`Shift+Del` with GUI multi-selection; `--force-batch --yes` on the CLI; **Force remove all** in the installer's uninstaller) skips the publisher uninstaller: the restore-point preference is opt-in and off by default; with it on, Bleek takes a Windows restore point first (and stops if that fails), then sends the installation folder directly to the Recycle Bin and deletes the entry. The folder stays recoverable from the Recycle Bin until it is emptied. Permanent deletion bypasses the Recycle Bin. Restoring files alone cannot restore removed services, scheduled tasks or registry entries.
+**Force Removal** (`Shift+Del` with GUI multi-selection; `--force-batch --yes` on the CLI; **Force selected (N) (restart)** for checked items only in the installer's uninstaller) skips the publisher uninstaller: the restore-point preference is opt-in and off by default; with it on, Bleek takes a Windows restore point first (and stops if that fails), then sends the installation folder directly to the Recycle Bin and deletes the entry. The folder stays recoverable from the Recycle Bin until it is emptied. Permanent deletion bypasses the Recycle Bin. Restoring files alone cannot restore removed services, scheduled tasks or registry entries.
 
 ## Evidence limits and pending checks
 
-- **Manual installer VM test still pending:** interactive install and uninstall-time pass on a disposable Windows VM (optional scan, skippable, **Delete selected (N)** confirmation, **Force remove all** with restart scheduling, `Software\Bleek\Recovery` protection) has not been run.
+- **Manual installer VM test still pending:** interactive install and uninstall-time pass on a disposable Windows VM (optional scan, skippable, conservative `{app}` preselection, `HKLM` + loaded `HKEY_USERS` SID and per-user profile shortcut/Run scan, **Delete selected (N)** confirmation, **Force selected (N) (restart)** with checked-only restart scheduling, `Software\Bleek\Recovery` protection in every hive) has not been run.
 - **Interactive GUI review pass still pending:** menus, panels, DPI scaling, preselect/deselect and the **Delete selected (N)** confirmation flow have not been exercised interactively.
 - Pre-law build: open DESIGN-LAW violations remain — Law 5 (`OwnedCleanRun` cleans synchronously on the UI thread) and Law 9 residue (quarantine GUID recovery records persist between operations by design until purge; a process killed mid-operation can leave at most one pid-named temp per surface until the next launch sweep). Per-chunk manifest GUID tags and the ephemeral batch tag are deleted at operation end. There is no persistent cache; the only standing creation is the `view.ini` preference (see [Capabilities](CAPABILITIES.md)). Golden-state claims require zero open violations.
 - Coverage of `UFH\SHC` is unconfirmed. The review tree does not list individual registry values or show per-file sizes and dates.

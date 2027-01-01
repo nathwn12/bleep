@@ -39,17 +39,45 @@ static caption_geo *caption_geo_for(HWND w, int create) {
     return NULL;
 }
 
-static void caption_refresh_geo(HWND w) {
+// Match menus.h scaled(w, n) for a known DPI without a GetDpiForWindow call.
+static int caption_scaled(int n, int dpi) { return (n * dpi + 48) / 96; }
+// Caption buttons width is passed as 3 * 46 logical px (138). Scale each
+// button separately so 125%/175% DPI cannot round the total 1px short of
+// the three on-screen buttons and steal a click on the leftmost button.
+static int caption_btn_units(int bounds) { return HIWORD(bounds) / 3; }
+
+static void caption_refresh_origin(HWND w) {
+    caption_geo *g = caption_geo_for(w, 1);
+    if (!g) return;
+    POINT o = {0, 0};
+    if (ClientToScreen(w, &o)) g->origin = o;
+    g->zoomed = IsZoomed(w);
+}
+static void caption_refresh_size(HWND w) {
     caption_geo *g = caption_geo_for(w, 1);
     if (!g) return;
     RECT cr;
-    POINT o = {0, 0};
-    if (!GetClientRect(w, &cr) || !ClientToScreen(w, &o)) return;
-    g->origin = o;
-    g->cw = cr.right - cr.left;
-    g->ch = cr.bottom - cr.top;
-    g->dpi = GetDpiForWindow(w);
+    if (GetClientRect(w, &cr)) {
+        g->cw = cr.right - cr.left;
+        g->ch = cr.bottom - cr.top;
+    }
     g->zoomed = IsZoomed(w);
+}
+static void caption_refresh_dpi(HWND w) {
+    caption_geo *g = caption_geo_for(w, 1);
+    if (!g) return;
+    g->dpi = GetDpiForWindow(w);
+}
+static void caption_refresh_geo(HWND w) {
+    caption_refresh_origin(w);
+    caption_refresh_size(w);
+    caption_refresh_dpi(w);
+}
+static int caption_in_bar(HWND w, POINT pt, DWORD_PTR bounds) {
+    caption_geo *g = caption_geo_for(w, 0);
+    if (!g || g->dpi <= 0) return 0;
+    int height = caption_scaled(LOWORD(bounds), g->dpi);
+    return pt.x >= 0 && pt.x < g->cw && pt.y >= 0 && pt.y < height;
 }
 
 // Main-window HWND registered by bleek_caption(menus=1) (see ui.blood
@@ -57,6 +85,10 @@ static void caption_refresh_geo(HWND w) {
 // VERSION on the Blood side, so this file must not carry a second copy
 // of the version string; identity comes from this registration.
 static HWND bleek_main_hwnd;
+
+// Modal move/size loop gate for Blood UI-thread timers (S3 drag suppression).
+static int caption_moving;
+int bleek_is_moving(void) { return caption_moving; }
 
 static BOOL is_main_window(HWND w) {
     if (bleek_main_hwnd && w == bleek_main_hwnd) return TRUE;
@@ -80,16 +112,24 @@ static HWND find_main_window(void) {
 
 static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
                                      UINT_PTR id, DWORD_PTR bounds) {
-    if (msg == WM_WINDOWPOSCHANGED || msg == WM_SIZE || msg == WM_DPICHANGED)
-        caption_refresh_geo(w);
+    if (msg == WM_ENTERSIZEMOVE) caption_moving = 1;
+    if (msg == WM_EXITSIZEMOVE) caption_moving = 0;
+    // Split refresh by message: only the changed component is recomputed.
+    if (msg == WM_WINDOWPOSCHANGED) caption_refresh_origin(w);
+    if (msg == WM_SIZE) caption_refresh_size(w);
+    if (msg == WM_DPICHANGED) {
+        caption_refresh_dpi(w);
+        caption_refresh_origin(w);
+        caption_refresh_size(w);
+    }
     if (msg == WM_NCHITTEST) {
         caption_geo *g = caption_geo_for(w, 0);
         if (g && g->dpi > 0) {
             int px = GET_X_LPARAM(lp) - g->origin.x;
             int py = GET_Y_LPARAM(lp) - g->origin.y;
-            int height = (LOWORD(bounds) * g->dpi + 48) / 96;
-            int buttons = (HIWORD(bounds) * g->dpi + 48) / 96;
-            int grip = (5 * g->dpi + 48) / 96;
+            int height = caption_scaled(LOWORD(bounds), g->dpi);
+            int buttons = 3 * caption_scaled(caption_btn_units(bounds), g->dpi);
+            int grip = caption_scaled(5, g->dpi);
             int left = px < grip, right = px >= g->cw - grip;
             if (!g->zoomed) {
                 if (py < grip) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
@@ -111,6 +151,10 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
         POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         POINT origin = {0, 0};
         POINT screen = pt;
+        // Right-clicks on the custom top bar / caption buttons belong to the
+        // native system menu. Posting the synthetic left-click + F10 there
+        // triggers a drag loop or a second context menu.
+        if (msg == WM_RBUTTONUP && caption_in_bar(w, pt, bounds)) return 0;
         if (msg == WM_RBUTTONUP) {
             ClientToScreen(w,&pt);
             ClientToScreen(w,&origin);
@@ -133,6 +177,7 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
                 return 0; // duplicate of the RBUTTONUP leg just delivered
             pt = screen;
             ScreenToClient(w,&pt);
+            if (caption_in_bar(w, pt, bounds)) return 0;
             ClientToScreen(w,&origin);
         }
         context_point = screen;
@@ -175,6 +220,7 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
         return 0;
     }
     if (msg == WM_NCDESTROY) {
+        caption_moving = 0;
         caption_geo *g = caption_geo_for(w, 0);
         if (g) g->hwnd = NULL;
         if (w == bleek_main_hwnd) bleek_main_hwnd = NULL;
@@ -183,12 +229,16 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
     }
     LRESULT hit = DefSubclassProc(w, msg, wp, lp);
     if (msg != WM_NCHITTEST || hit != HTCLIENT) return hit;
+    // Hot cache: never recompute client geometry on every WM_NCHITTEST during
+    // a modal move loop. This path only runs before the first cache fill.
+    caption_geo *g = caption_geo_for(w, 0);
+    if (g && g->dpi > 0) return hit;
     POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     RECT client;
     if (!ScreenToClient(w, &pt) || !GetClientRect(w, &client)) return hit;
     UINT dpi = GetDpiForWindow(w);
-    int height = MulDiv(LOWORD(bounds), dpi, 96);
-    int buttons = MulDiv(HIWORD(bounds), dpi, 96);
+    int height = caption_scaled(LOWORD(bounds), (int)dpi);
+    int buttons = 3 * caption_scaled(caption_btn_units(bounds), (int)dpi);
     if (!IsZoomed(w)) {
         int grip = scaled(w,5);
         int left = pt.x < grip, right = pt.x >= client.right - grip;

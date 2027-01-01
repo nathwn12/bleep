@@ -325,12 +325,40 @@ fn search_box(mut v: ui.View<UiMsg>, s: AppState, small: bool) {
     })
 }
 
+/// Fixed widths of the footer controls to the right of the stats line,
+/// including one 7 pt gap after each. Used to derive the real stats budget.
+fn status_controls_w(s: AppState, small: bool) -> f32 {
+    let box_w = if small { 160.0 } else { 240.0 }
+    let w = box_w + 7.0
+    if (!s.store_tab && s.show_components) || s.hide_ms || s.large || s.query.len() > 0 {
+        w = w + 68.0 + 7.0
+    }
+    if s.batch_busy {
+        w = w + 96.0 + 7.0
+    } else if s.batch_pick {
+        let force_w = if s.batch_confirm { 168.0 } else { 108.0 }
+        w = w + 96.0 + 7.0 + force_w + 7.0
+    }
+    w
+}
+
 fn status_bar(mut v: ui.View<UiMsg>, s: AppState, small: bool) {
-    let bar = v.style(ui.Style { bg: .Some(TILE), ..ui.Style.plain() })
+    let bar = v.style(ui.Style { bg: .Some(TILE), clip_children: true, ..ui.Style.plain() })
     let filtered = (!s.store_tab && s.show_components) || s.hide_ms || s.large || s.query.len() > 0
     let stats = main_stats_text(s)
+    // Derive both budgets from actual control widths, never a hardcoded 448 pt.
+    let inner = v.width() - 24.0
+    let controls_w = status_controls_w(s, small)
+    let avail = inner - controls_w
+    let info = if s.status.len() > 0 { s.status.clone() } else if small { access_label(s.access_mode) }
+        else { "${access_label(s.access_mode)} · ${format_bytes(s.visible_bytes)} · ${format_ms(s.inventory_ms)}" }
+    let want = v.measure_text(info, ui.Font.sized(12.0, ui.FACE_REGULAR)) + 6.0
+    let cap = if avail > 0.0 { avail * 0.45 } else { 0.0 }
+    let min_b = if avail > 96.0 { 96.0 } else { avail }
+    let info_w = if want < min_b { min_b } else if want > cap { cap } else { want }
+    let stats_w = avail - info_w
     v.row("status", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: bar }) { mut v =>
-        txt(mut v, "stats", stats, 11.5, ui.FACE_MEDIUM, PALE)
+        cell(mut v, "stats", clip_to_px(mut v, stats, stats_w, 11.5, ui.FACE_MEDIUM, false), .Fixed { pt: if stats_w > 0.0 { stats_w } else { 0.0 } }, 11.5, ui.FACE_MEDIUM, PALE)
         search_box(mut v, s, small)
         if filtered {
             flat_btn(mut v, "reset", "Clear all", .Fixed { pt: 68.0 }, 24.0, 11.0, false, false, UiMsg.MenuAction { id: 17u8 })
@@ -343,10 +371,8 @@ fn status_bar(mut v: ui.View<UiMsg>, s: AppState, small: bool) {
             let force_w = if s.batch_confirm { 168.0 } else { 108.0 }
             flat_btn(mut v, "batch-force", force_label, .Fixed { pt: force_w }, 24.0, 11.0, false, s.batch_selected.len() == 0u64, UiMsg.BatchRun { force: true })
         }
-        let info = if s.status.len() > 0 { s.status.clone() } else if small { access_label(s.access_mode) }
-            else { "${access_label(s.access_mode)} · ${format_bytes(s.visible_bytes)} · ${format_ms(s.inventory_ms)}" }
         let right = v.style(ui.Style { color: .Some(MAUVE), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, ui.TextAlign.Right), ..ui.Style.plain() })
-        v.text_box("info", clip_to_px(mut v, info, v.width() - 448.0, 12.0, ui.FACE_REGULAR, false), .Fill, .Hug, right)
+        v.text_box("info", clip_to_px(mut v, info, info_w, 12.0, ui.FACE_REGULAR, false), .Fixed { pt: if info_w > 0.0 { info_w } else { 0.0 } }, .Hug, right)
     }
 }
 pub fn draw_main(s: AppState, mut v: ui.View<UiMsg>) {
@@ -1764,5 +1790,28 @@ test "View menubar exposes a clickable auto leftover scan toggle" {
         assert !app.s.auto_depth_scan
         assert app.s.status.contains("Auto leftover scan is off")
         let _ = w.step(app, mut sh, text)
+    }
+}
+
+
+test "footer stats and info clip inside real control widths at 576 and 1200 pt" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    for vw in [576.0f32, 1200.0f32] {
+        let s = ux_sample_state(40u64)
+        s.batch_pick = true
+        s.batch_selected = [0u64, 1u64]
+        s.status = "Operation status line long enough to need clipping at narrow widths"
+        let w = ui.Scene.open<UiMsg>(2048, vw, 825.0)
+        w.prefer(.Instant)
+        let _ = w.step_outline_with(s, mut sh, text, ux_layout_draw)
+        let status = ui.key("root").child("main").child("status")
+        let .Some(sr) = w.rect_of(status) else { assert false; return }
+        let .Some(stats_r) = w.rect_of(status.child("stats")) else { assert false; return }
+        let .Some(box_r) = w.rect_of(status.child("search-box")) else { assert false; return }
+        let .Some(info_r) = w.rect_of(status.child("info")) else { assert false; return }
+        assert stats_r.x >= sr.x && stats_r.x + stats_r.w <= box_r.x
+        assert info_r.x >= box_r.x && info_r.x + info_r.w <= sr.x + sr.w
+        assert stats_r.w > 0.0 && info_r.w > 0.0
     }
 }

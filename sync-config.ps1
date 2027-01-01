@@ -10,7 +10,7 @@ foreach ($k in @('name','display','version','publisher','description','app_id','
 $verParts = $c.version.Split('.')
 if ($verParts.Length -ne 3) { throw 'version must be MAJOR.MINOR.PATCH' }
 $osParts = $c.min_os.Split('.')
-if ($osParts.Length -ne 2) { throw 'min_os must be MAJOR.MINOR' }
+if ($osParts.Length -lt 2 -or $osParts.Length -gt 3) { throw 'min_os must be MAJOR.MINOR[.BUILD]' }
 $osMajor = [int]$osParts[0]
 $osMinor = [int]$osParts[1]
 $fileVer = "$($c.version).0"

@@ -875,6 +875,16 @@ fn arp_slice_entries(slice: ArpSlice) -> Vec<Option<AppEntry>> needs { WinRegSys
 /// first slice runs sequentially, the remainder runs order-preserving parallel
 /// slices, and both paths converge in finish_arp_scan, so 1-worker and
 /// auto outputs are identical.
+///
+/// UI-thread deferral note (Item 5): the 32-item probe plus MSI GUID
+/// enumeration and finish_arp_scan still run on the caller thread because
+/// scan_arp_parallel returns Vec<AppEntry> synchronously to three callers,
+/// including CLI run_scan/universal_scan (scan.blood:1591,1675) and
+/// load_inventory (ui.blood:829). Moving the whole scan onto a worker would
+/// require an async handle/polling protocol for all three and change the
+/// needs/tests contract; the sliced tail is already off-thread via
+/// std.tasks.par_map, and UI-thread ticks during drag are gated in ui.blood
+/// via WinNativeSys.is_moving().
 pub fn scan_arp_parallel() -> Vec<AppEntry> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys, std.tasks.Tasks } {
     if !std.os.windows() { return scan_arp() }
     let guids = msi_product_guids()

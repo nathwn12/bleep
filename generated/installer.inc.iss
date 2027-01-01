@@ -6,7 +6,7 @@
 #define AppId "{{23D82AF3-F962-431C-9266-22AC35F17256}"
 #define AppPublisher "nathwn12"
 #define AppMutex "BleekSingleInstance"
-#define AppMinVersion "10.0"
+#define AppMinVersion "10.0.14393"
 #define AppArchitectures "x64compatible"
 #define GuiExe "bleek.exe"
 #define CliExe "bleek-cli.exe"

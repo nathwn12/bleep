@@ -102,6 +102,8 @@ pub enum UiMsg {
     ForceKill,
     ChromeInit,
     DepthChromeInit,
+    CaptureSettle,
+    CaptureShot,
     WinMinimize { win: u8 },
     WinMaximize { win: u8 },
     WinClose { win: u8 },
@@ -188,6 +190,7 @@ pub struct AppState {
     pub apps: Vec<AppEntry>,
     pub findings: Vec<Finding>,
     pub loading: bool,
+    pub deferred_refresh: bool = false
     pub status: str,
     pub display_face: u8,
     pub scanned: bool,
@@ -280,6 +283,9 @@ pub struct AppState {
     pub size_tick: bool = false,
     pub chrome_applied: bool,
     pub chrome_depth_pending: bool,
+    pub capture_settle: u8 = 0u8,
+    pub capture_shot: bool = false,
+    pub capture_done: bool = false,
     pub main_hwnd: u64,
     pub depth_hwnd: u64,
 }
@@ -445,20 +451,32 @@ pub fn fmt_int(n: u64) -> str {
     out
 }
 
+/// Clamp to at most `max_chars` grapheme clusters, ending with "…" when
+/// clipped. The ellipsis is part of the budget (max_chars - 1 kept graphemes).
 pub fn ui_clip_tail(s: str, max_chars: u64) -> str {
+    if max_chars == 0u64 { return "" }
     let n = s.len()
     let at = 0
-    let count = 0
-    let end = n
+    let gcount = 0u64
     while at < n {
-        let next = std.text.next_grapheme(s, at)
-        if count >= max_chars { end = at; break }
-        at = next
-        count = count + 1
+        at = std.text.next_grapheme(s, at)
+        gcount = gcount + 1u64
     }
-    if end == n { s.clone() } else { "${s[0..end]}…" }
+    if gcount <= max_chars { return s.clone() }
+    if max_chars <= 1u64 { return "…" }
+    let budget = max_chars - 1u64
+    let at = 0u64
+    let count = 0u64
+    let end = 0u64
+    while at < n && count < budget {
+        end = std.text.next_grapheme(s, at)
+        at = end
+        count = count + 1u64
+    }
+    "${s[0..end]}…"
 }
 
+/// Head clipping reserves the ellipsis within `max_chars` graphemes.
 pub fn ui_clip_head(s: str, max_chars: u64) -> str {
     if max_chars == 0 { return "" }
     let at: u64 = 0
@@ -472,17 +490,60 @@ pub fn ui_clip_head(s: str, max_chars: u64) -> str {
     if count <= max_chars { s.clone() } else { "…${s[start..]}" }
 }
 
-/// Measured average glyph width for a font; used by width-aware clipping.
+/// Measured average glyph width for a font; probes wide glyphs (W/M/@) so
+/// callers that approximate character budgets do not undersize them ~2x.
 pub fn unit_w(mut v: ui.View<UiMsg>, pt: f32, face: u8) -> f32 {
-    let w = v.measure_text("nnnnnnnnnn", ui.Font.sized(pt, face))
-    if w > 1.0 { w / 10.0 } else { pt * 0.56 }
+    let w = v.measure_text("WM@WM@WM@WM@", ui.Font.sized(pt, face))
+    if w > 1.0 { w / 12.0 } else { pt * 0.72 }
 }
 
-pub fn clip_to_px(mut v: ui.View<UiMsg>, s: str, max_w: f32, pt: f32, face: u8, head: bool) -> str {
-    let u = unit_w(mut v, pt, face)
-    let max_chars = if max_w <= 10.0 { 0u64 } else { ((max_w - 6.0) / u).to_u64() }
-    if max_chars == 0u64 { return "" }
+/// Grapheme byte boundaries of `s`, always starting at 0 and ending at s.len().
+fn grapheme_offsets(s: str) -> Vec<u64> {
+    let out: Vec<u64> = [0u64]
+    let at: u64 = 0u64
+    while at < s.len() {
+        let next = std.text.next_grapheme(s, at)
+        if next <= at { break }
+        out.push(next)
+        at = next
+    }
+    out
+}
+
+/// Binary search for the largest grapheme prefix/suffix whose measured width
+/// plus the measured ellipsis fits `max_w`. Reserves one grapheme: returns ""
+/// when even one grapheme plus "…" is too wide.
+pub fn clip_measured(s: str, max_w: f32, head: bool, measure: str -> f32) -> str {
+    if max_w <= 10.0 || s.len() == 0u64 { return "" }
+    let ellipsis_w = measure("…")
+    if measure(s) <= max_w { return s.clone() }
+    if ellipsis_w > max_w { return "" }
+    let offs = grapheme_offsets(s)
+    let n = offs.len() - 1u64
+    if n == 0u64 { return "" }
+    let lo: u64 = 1u64
+    let hi: u64 = n
+    let best: u64 = 0u64
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2u64
+        let cand = if head { "…${s[offs[n - mid]..]}" } else { "${s[0..offs[mid]]}…" }
+        if measure(cand) <= max_w {
+            best = mid
+            lo = mid + 1u64
+        } else {
+            hi = mid - 1u64
+        }
+    }
+    if best == 0u64 { return "" }
+    let max_chars = best + 1u64
     if head { ui_clip_head(s, max_chars) } else { ui_clip_tail(s, max_chars) }
+}
+
+/// Width-aware clipping using real text measurement, so wide glyphs (W/M/@)
+/// and the ellipsis never overshoot `max_w`.
+pub fn clip_to_px(mut v: ui.View<UiMsg>, s: str, max_w: f32, pt: f32, face: u8, head: bool) -> str {
+    let font = ui.Font.sized(pt, face)
+    clip_measured(s, max_w, head, |t: str| -> f32 { v.measure_text(t, font) })
 }
 
 pub fn initials(s: str) -> str {
@@ -571,20 +632,45 @@ fn primary_btn_ink() -> ui.Color { CREAM }
 priv fn quiet_btn_bg() -> ui.Color { PANEL }
 priv fn quiet_btn_ink() -> ui.Color { PALE }
 
+/// (bg, hover_bg, pressed_bg, border, ink, hover_ink, pressed_ink) for flat_btn.
+/// Disabled always stays on TILE with MAUVE ink (6.96:1): never MAUVE on
+/// DEEPRED (2.64:1) from a stale hover/pressed style. Enabled primary gets
+/// distinct BLOOD border, BLOOD hover (INKPLATE ink 6.40:1), and CREAM
+/// pressed/focus fill (DEEPRED ink 5.20:1) so focus and press are visible.
+pub fn flat_btn_tokens(disabled: bool, primary: bool) -> (ui.Color, ui.Color, ui.Color, ui.Color, ui.Color, ui.Color, ui.Color) {
+    let bg = if disabled { TILE } else if primary { primary_btn_bg() } else { quiet_btn_bg() }
+    let hover_bg = if disabled { bg } else if primary { BLOOD } else { LINE }
+    let pressed_bg = if disabled { bg } else if primary { CREAM } else { LINE2 }
+    let border = if primary && !disabled { BLOOD } else { LINE }
+    let ink = if disabled { MAUVE } else if primary { primary_btn_ink() } else { quiet_btn_ink() }
+    let hover_ink = if disabled { MAUVE } else if primary { INKPLATE } else { CREAM }
+    let pressed_ink = if disabled { MAUVE } else if primary { DEEPRED } else { CREAM }
+    (bg, hover_bg, pressed_bg, border, ink, hover_ink, pressed_ink)
+}
+
 pub fn flat_btn(mut v: ui.View<UiMsg>, key: str, label: str, w: ui.Sizing, h: f32, pt: f32, primary: bool, disabled: bool, msg: UiMsg) {
-    let bg = if disabled { TILE } else if primary { primary_btn_bg() } else { PANEL }
+    let (bg, hover_bg, pressed_bg, border, ink, hover_ink, pressed_ink) = flat_btn_tokens(disabled, primary)
     let st = v.style(ui.Style {
         bg: .Some(bg),
-        hover_bg: .Some(if disabled || primary { bg } else { LINE }),
-        pressed_bg: .Some(if primary { primary_btn_bg() } else { LINE2 }),
-        border: .Some(if primary && !disabled { primary_btn_bg() } else { LINE }),
+        hover_bg: .Some(hover_bg),
+        pressed_bg: .Some(pressed_bg),
+        border: .Some(border),
+        hover_border: .Some(if disabled { LINE } else if primary { CREAM } else { LINE2 }),
+        pressed_border: .Some(if disabled { LINE } else { BLOOD }),
+        color: .Some(ink),
+        hover_color: .Some(hover_ink),
+        pressed_color: .Some(pressed_ink),
+        inherit_hover: true,
         border_w: 1.0,
         radius: 4.0,
         ..ui.Style.plain()
     })
     v.row(key, ui.Box { w, h: .Fixed(h), align: .Center, justify: .Center, style: st }) { mut v =>
         if !disabled { v.on_click(msg.clone()) }
-        txt(mut v, "label", label, pt, ui.FACE_SEMIBOLD, if disabled { MAUVE } else { primary_btn_ink() })
+        v.text("label", label, v.style(ui.Style {
+            font: ui.Font.sized(pt, ui.FACE_SEMIBOLD),
+            ..ui.Style.plain()
+        }))
     }
 }
 
@@ -625,7 +711,7 @@ pub fn caption_buttons(mut v: ui.View<UiMsg>, prefix: str, win: u8) {
         bg: .Some(TILE),
         hover_bg: .Some(DEEPRED),
         pressed_bg: .Some(DEEPRED),
-        color: .Some(PALE),
+        color: .Some(CREAM),
         hover_color: .Some(CREAM),
         font: ui.Font.aligned(12.0, ui.FACE_REGULAR, ui.TextAlign.Center),
         ..ui.Style.plain()
@@ -1193,6 +1279,139 @@ fn sweep_stale_recovery_tags() needs { WinNativeSys, WinRegSys } {
     }
 }
 
+/// About panel identity strings shared by the real menu and documentation capture.
+pub fn about_title() -> str {
+    "About ${DISPLAY}"
+}
+
+pub fn about_text() -> str {
+    "${DISPLAY} ${VERSION}  ·  ${SUPPORT}\nA fast, portable Windows uninstaller written in Blood.\n\nCreated by:\t@${PUBLISHER}\nGitHub:\thttps://github.com/${PUBLISHER}\nLicense:\tMIT License  ·  © 2026 ${PUBLISHER}\n\nBlood:\t© 2026 Anomaly  ·  MIT License\nCinzel:\tSIL Open Font License 1.1"
+}
+
+/// Deterministic everyday-Windows inventory for `--screenshot-dir` UI-render capture only.
+/// Fixed values, no ARP/Store enumeration, no host paths, no user-specific data.
+pub fn capture_fixture_apps() -> Vec<AppEntry> {
+    let names: [str] = [
+        "Discord", "Spotify", "Steam", "Brave", "Visual Studio Code", "OBS Studio", "7-Zip", "Inno Setup 6",
+        "Microsoft Edge", "Git", "Node.js", "Python 3.13", "VLC media player", "Notepad++",
+        "NVIDIA Graphics Driver", "Blender", "Docker Desktop", "Mozilla Firefox"
+    ]
+    let publishers: [str] = [
+        "Discord Inc.", "Spotify AB", "Valve Corporation", "Brave Software Inc.", "Microsoft Corporation",
+        "OBS Project", "Igor Pavlov", "Jordan Russell", "Microsoft Corporation", "Git for Windows",
+        "OpenJS Foundation", "Python Software Foundation", "VideoLAN", "Don HO", "NVIDIA Corporation",
+        "Blender Foundation", "Docker Inc.", "Mozilla Foundation"
+    ]
+    let versions: [str] = [
+        "1.0.9164", "1.2.52.442", "1.0.0.0", "1.76.74", "1.99.3", "30.2.3", "24.09", "6.4.3",
+        "136.0.3240.64", "2.49.0", "22.14.0", "3.13.3", "3.0.21", "8.7.9", "572.70", "4.5.2", "4.41.0",
+        "138.0"
+    ]
+    let sizes: [u64] = [
+        192309248u64, 327785472u64, 2470445056u64, 225234944u64, 124256256u64, 100873216u64, 15519744u64,
+        19504128u64, 280389632u64, 65117184u64, 88395776u64, 59454464u64, 50227200u64, 13002752u64,
+        717435904u64, 537815040u64, 0u64, 0u64
+    ]
+    let dates: [str] = [
+        "2026-03-14", "2025-11-08", "2025-09-21", "2026-05-02", "2026-04-19", "2025-12-03", "2025-10-12",
+        "2026-01-27", "2026-05-18", "2025-08-30", "2026-02-11", "2026-02-24", "2025-07-16", "2025-06-05",
+        "2026-04-06", "2026-03-29", "2026-05-09", "2026-01-19"
+    ]
+    let out: Vec<AppEntry> = []
+    let i: u64 = 0
+    while i < names.len() {
+        out.push(AppEntry {
+            name: names[i].clone(),
+            publisher: publishers[i].clone(),
+            version: versions[i].clone(),
+            install_location: "",
+            display_icon: "",
+            uninstall_string: "",
+            quiet_uninstall: "",
+            msi: false,
+            source: "HKLM\\SOFTWARE\\Example\\Uninstall\\sample-${i}",
+            size_bytes: sizes[i],
+            install_date: dates[i].clone(),
+        })
+        i = i + 1
+    }
+    out
+}
+/// Shared native chrome install used by both GUI launch and documentation capture.
+fn init_main_chrome(mut s: AppState) needs { WinNativeSys } {
+    if !s.chrome_applied {
+        let h = find_ui_window("${DISPLAY} $VERSION")
+        if h != 0u64 {
+            let ok = apply_full_window_chrome(h, asset_path(false), true)
+            note_main_chrome(mut s, h, ok)
+        }
+    }
+}
+
+/// Documentation capture mode: hidden window, deterministic fixture, real native chrome.
+/// Writes `<dir>\screenshot.png` (GPU frame) and `<dir>\about.png` (native panel).
+/// Skips all startup side effects, real enumeration, and removal/scan/trace flows.
+pub fn run_capture_gui(dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, WinIconSys, WinNativeSys } {
+    let state = empty_state()
+    state.apps = capture_fixture_apps()
+    state.loading = false
+    apply_inventory_tail(mut state)
+    state.status = "Sample inventory"
+    let custom = asset_path(true)
+    let brand_path = asset_path(false)
+    if font_available(custom) {
+        state.display_face = ui.FACE_USER
+    }
+    let r = ui.app.Runner.open<WinId, UiMsg>()
+    defer r.close()
+    r.set_quit_policy(ui.app.QuitPolicy.LastWindowClosed)
+    if state.display_face == ui.FACE_USER {
+        let fs = ui.app.FontSet.new()
+        fs.add(ui.FACE_USER, custom, 3u8)
+        r.set_fonts(move fs)
+    }
+    let alive = true
+    while alive {
+        alive = r.next(mut state, |s, mut sh| {
+            sh.window_with(WinId.Main, "${DISPLAY} $VERSION", main_window_spec(false))
+            if !s.chrome_applied {
+                sh.every("boot-chrome", std.time.millis(30i64), UiMsg.ChromeInit)
+            } else if s.capture_settle < 4u8 && !s.capture_shot {
+                sh.every("capture-settle", std.time.millis(20i64), UiMsg.CaptureSettle)
+            }
+            if s.capture_settle >= 4u8 && !s.capture_shot {
+                sh.every("capture-shot", std.time.millis(20i64), UiMsg.CaptureShot)
+            }
+        }, |wid, s, mut v| {
+            match wid {
+                WinId.Main => draw_main(s, mut v),
+                WinId.Depth => draw_depth(s, mut v),
+            }
+        }, |mut s, move msg, mut _cmds| {
+            match msg {
+                UiMsg.ChromeInit => init_main_chrome(mut s)
+                UiMsg.CaptureSettle => s.capture_settle = s.capture_settle + 1u8
+                UiMsg.CaptureShot => s.capture_shot = true
+                _ => {}
+            }
+        })
+        if !alive { break }
+        let host = r.window_handle(WinId.Main)
+        if host != 0u64 && state.brand is .None {
+            state.brand = Option.Some(load_app_icon(host, brand_path).unwrap_or(ui.ImageId.none()))
+            r.invalidate(WinId.Main)
+        }
+        if state.capture_shot && !state.capture_done {
+            state.capture_done = true
+            let shot = "${dir}\\screenshot.png"
+            let _ = r.with_window(WinId.Main, |mut w| { let _ = ui.Window.screenshot(w, shot) })
+            let _ = WinNativeSys.info_capture(host, wide(about_title()), wide(about_text()), wide("${dir}\\about.png"))
+            r.request_quit()
+        }
+    }
+    0u8
+}
+
 pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinIconSys, WinNativeSys, std.tasks.Tasks } {
     let state = empty_state()
     state.access_mode = WinNativeSys.access_mode()
@@ -1313,7 +1532,7 @@ pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs
                 state.brand = Option.Some(load_app_icon(host, brand_path).unwrap_or(ui.ImageId.none()))
                 r.invalidate(WinId.Main)
             }
-            if state.icon_tick && icon_pending(state) {
+            if state.icon_tick && WinNativeSys.is_moving() == 0 && icon_pending(state) {
                 state.icon_tick = false
                 let started = std.sys.Clock.now()
                 let processed = load_icon_batch(mut state, host)
@@ -1325,7 +1544,7 @@ pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs
                 r.invalidate(WinId.Main)
             }
         }
-        if state.size_tick {
+        if state.size_tick && WinNativeSys.is_moving() == 0 {
             state.size_tick = false
             if !state.loading && !state.depth_open && !state.force_busy && !state.cleaning && !state.finalizing && !state.batch_busy && size_pending(state) {
                 let started = std.sys.Clock.now()
@@ -3096,6 +3315,22 @@ pub fn batch_queue_sources(apps: Vec<AppEntry>, selected: Vec<u64>) -> Vec<str> 
     out
 }
 
+/// Clear the armed Force batch confirmation (Escape / MenuClose and the
+/// Action > Clear selection menu item), so a stale armed state cannot fire
+/// on the next Force batch click.
+pub fn disarm_batch_confirm(mut s: AppState) {
+    s.batch_confirm = false
+    s.batch_confirm_n = 0u64
+}
+
+/// Pure drag gate for UI-thread ticks. While the native modal move/size loop
+/// is active (moving > 0) no icon, size, store or list work may run; on exit
+/// a single deferred inventory refresh is released from IconTick.
+pub fn drag_tick_decision(s: AppState, moving: i32, is_icon_tick: bool) -> (bool, bool) {
+    if moving > 0 { return (false, false) }
+    (true, is_icon_tick && s.deferred_refresh)
+}
+
 /// Two-click confirmation gate for every multi-select force entry
 /// (Force batch button, Shift+Del with >1, Action > Force removal
 /// with >1 — all funnel through UiMsg.BatchRun). First activation arms
@@ -3687,6 +3922,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         }
         UiMsg.SilentRefresh => {
             if s.loading || s.depth_open || s.force_busy || s.cleaning || s.finalizing || s.batch_busy { return }
+            if WinNativeSys.is_moving() > 0 { s.deferred_refresh = true; return }
             let keep_source = if s.selected < s.apps.len() { s.apps[s.selected].source.clone() } else { "" }
             let keep_dy = ui.engine.points(s.rows.offset())
             let scanned: Vec<AppEntry> = load_inventory()
@@ -3726,6 +3962,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             if choice > 0 { cmds.send(UiMsg.MenuAction { id: choice.to_u8() }) }
         }
         UiMsg.MenuClose => {
+            disarm_batch_confirm(mut s)
             if s.query.len() > 0 { cmds.send(UiMsg.Search { text: "" }) } else { s.selected = std.u64.MAX }
         }
         UiMsg.MenuAction { id } => {
@@ -3734,13 +3971,13 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             else if id == 3u8 { cmds.quit() }
             else if id == 4u8 { cmds.send(UiMsg.Uninstall { row: s.selected, force: false }) }
             else if id == 5u8 { cmds.send(UiMsg.Uninstall { row: s.selected, force: true }) }
-            else if id == 6u8 { s.selected = std.u64.MAX }
+            else if id == 6u8 { disarm_batch_confirm(mut s); s.selected = std.u64.MAX }
             else if id == 7u8 { cmds.send(UiMsg.Sort { col: 0u8 }) }
             else if id == 9u8 { cmds.send(UiMsg.Sort { col: 2u8 }) }
             else if id == 10u8 { cmds.send(UiMsg.Sort { col: 3u8 }) }
             else if id == 11u8 { cmds.send(UiMsg.Search { text: "" }) }
             else if id == 12u8 {
-                let _ = WinNativeSys.info(s.main_hwnd, wide("About ${DISPLAY}"), wide("${DISPLAY} ${VERSION}  ·  ${SUPPORT}\nA fast, portable Windows uninstaller written in Blood.\n\nCreated by:\t@${PUBLISHER}\nGitHub:\thttps://github.com/${PUBLISHER}\nLicense:\tMIT License  ·  © 2026 ${PUBLISHER}\n\nBlood:\t© 2026 Anomaly  ·  MIT License\nCinzel:\tSIL Open Font License 1.1"))
+                let _ = WinNativeSys.info(s.main_hwnd, wide(about_title()), wide(about_text()))
             }
             else if id == 13u8 {
                 let _ = WinNativeSys.info(s.main_hwnd, wide("How to uninstall"), wide("Uninstall:\tSelect a program, open Action and choose Uninstall. Follow the publisher’s instructions.\nLeftovers:\tThe Auto scan toggle in the View bar turns the optional post-removal in-depth scan on or off (on by default). Scanning and deletion are separate: review checked items, clear anything you want to keep, then choose Delete selected and confirm again to delete.\nForce Removal:\tSelect one program, then Shift+Del or Action > Force removal opens the confirmation; Force remove now confirms, yanks the verified installation folder with no publisher uninstaller, then shows leftovers for review. With more than one program selected (Ctrl+click toggles, Shift+click selects a range), Force batch, Shift+Del, or Action > Force removal arms a confirmation naming the count; activating it again confirms, yanks each verified folder with no publisher uninstaller, then cleans checked traces in-run with no review step. Back up important data first.\nRecovery:\tCheck the Recycle Bin for files. Services and tasks cannot be restored from the bin."))
@@ -4117,7 +4354,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             }
         }
         UiMsg.StoreTick => {
-            if !s.store_loading { return }
+            if !s.store_loading || WinNativeSys.is_moving() > 0 { return }
             let rc = WinNativeSys.store_status()
             if rc == 3 { s.store_loading = true; return }
             s.store_loading = false
@@ -4286,13 +4523,10 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             let _ = WinNativeSys.info(s.depth_hwnd, wide("Match details"), wide(text))
         }
         UiMsg.ChromeInit => {
-            if !s.chrome_applied {
-                let h = find_ui_window("${DISPLAY} $VERSION")
-                if h != 0u64 {
-                    let ok = apply_full_window_chrome(h, asset_path(false), true)
-                    note_main_chrome(mut s, h, ok)
-                    if s.pending_uninstall { s.pending_uninstall = false; cmds.send(UiMsg.Uninstall { row: s.selected, force: s.pending_force }) }
-                }
+            init_main_chrome(mut s)
+            if s.pending_uninstall && s.chrome_applied {
+                s.pending_uninstall = false
+                cmds.send(UiMsg.Uninstall { row: s.selected, force: s.pending_force })
             }
         }
         UiMsg.DepthChromeInit => {
@@ -4325,8 +4559,25 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 cmds.quit()
             } else { cmds.send(UiMsg.CloseDepth) }
         }
-        UiMsg.IconTick => { s.icon_tick = true }
-        UiMsg.SizeTick => { s.size_tick = true }
+        UiMsg.IconTick => {
+            // All four UI-thread ticks (list-refresh, icon-tick, size-tick,
+            // store-tick) stay registered but do no work during the modal
+            // move/size loop. One deferred inventory refresh fires on exit.
+            let (allowed, fire) = drag_tick_decision(s, WinNativeSys.is_moving(), true)
+            if !allowed { return }
+            if fire {
+                s.deferred_refresh = false
+                cmds.send(UiMsg.SilentRefresh)
+            }
+            s.icon_tick = true
+        }
+        UiMsg.SizeTick => {
+            if WinNativeSys.is_moving() > 0 { return }
+            s.size_tick = true
+        }
+        // Capture-only messages are handled by run_capture_gui's update closure.
+        UiMsg.CaptureSettle => {}
+        UiMsg.CaptureShot => {}
     }
 }
 
@@ -5628,4 +5879,150 @@ test "confirmed review path builds apply payloads only from checked items" {
     assert s.clean_depth_chunks.len() == 1u64
     assert s.clean_depth_chunks[0].contains("C:/checked.dat")
     assert !s.clean_depth_chunks[0].contains("C:/keep.dat")
+}
+
+test "documentation capture fixture is realistic, host-neutral and deterministic" {
+    let apps = capture_fixture_apps()
+    assert apps.len() == 18u64
+    assert apps_inventory_equal(apps.clone(), capture_fixture_apps())
+    let host_banned = ["nathan", "c:\\", "c:/", "users\\", "appdata", "program files",
+        "sample app", "demo utility", "example editor", "placeholder player",
+        "test companion", "mock toolkit", "sandbox viewer", "reference helper"]
+    let required = ["Discord", "Spotify", "Steam", "Brave", "Visual Studio Code",
+        "OBS Studio", "7-Zip", "Inno Setup 6", "Microsoft Edge", "Git", "Node.js",
+        "Python 3.13", "VLC media player", "Notepad++", "NVIDIA Graphics Driver",
+        "Blender", "Docker Desktop", "Mozilla Firefox"]
+    let unknown: u64 = 0
+    let total: u64 = 0
+    let i: u64 = 0
+    while i < apps.len() {
+        let a = apps[i]
+        assert a.name == required[i]
+        assert a.publisher.len() > 0u64 && a.version.len() > 0u64
+        assert a.install_date.starts_with("2025-") || a.install_date.starts_with("2026-")
+        assert a.display_icon == ""
+        assert a.install_location == ""
+        assert a.uninstall_string == ""
+        assert a.quiet_uninstall == ""
+        assert !a.msi
+        assert a.source.starts_with("HKLM\\SOFTWARE\\Example\\Uninstall\\sample-")
+        if a.size_bytes == 0u64 { unknown = unknown + 1u64 } else { total = total + a.size_bytes }
+        for bad in host_banned {
+            assert !a.name.lower().contains(bad)
+            assert !a.publisher.lower().contains(bad)
+            assert !a.source.lower().contains(bad)
+        }
+        i = i + 1
+    }
+    assert unknown == 2u64
+    assert total == 5287766016u64
+    let s = empty_state()
+    s.apps = apps.clone()
+    apply_inventory_tail(mut s)
+    assert !s.loading
+    assert s.app_count + s.ms_count == apps.len()
+    assert s.ms_count == 2u64
+    assert s.status == ""
+    assert main_stats_text(s) == "18 programs of 4.9 GB size in total · 2 size unknown"
+}
+
+test "about helpers derive from identity constants" {
+    assert about_title() == "About ${DISPLAY}"
+    let body = about_text()
+    assert body.contains(DISPLAY)
+    assert body.contains(VERSION)
+    assert body.contains(SUPPORT)
+    assert body.contains("@${PUBLISHER}")
+    assert body.contains("https://github.com/${PUBLISHER}")
+    assert body.contains("MIT License")
+}
+
+priv fn wide_test_advance(s: str) -> f32 {
+    let w: f32 = 0.0
+    let at: u64 = 0u64
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        let c = s[at..at + d.len]
+        if c == "W" || c == "M" || c == "@" || c == "…" { w = w + 14.0 } else { w = w + 7.0 }
+        at = at + d.len
+    }
+    w
+}
+
+test "wide glyph clipping and ellipsis budget never overshoot measured width" {
+    assert ui_clip_tail("0123456789", 4) == "012…"
+    assert ui_clip_tail("abc", 4) == "abc"
+    assert ui_clip_tail("WMWM", 1) == "…"
+    assert ui_clip_tail("WMWM", 0) == ""
+    assert ui_clip_head("0123456789", 4) == "…789"
+    let tail = clip_measured("WWWWWWWWWW", 55.0, false, |t: str| -> f32 { wide_test_advance(t) })
+    assert tail == "WW…"
+    assert wide_test_advance(tail) <= 55.0
+    let head = clip_measured("MMMMMMMMMM", 55.0, true, |t: str| -> f32 { wide_test_advance(t) })
+    assert head == "…MM"
+    assert wide_test_advance(head) <= 55.0
+    assert clip_measured("WWWWWW", 20.0, false, |t: str| -> f32 { wide_test_advance(t) }) == ""
+    assert clip_measured("short", 100.0, false, |t: str| -> f32 { wide_test_advance(t) }) == "short"
+}
+
+test "flat button disabled and primary states keep AA contrast and visible feedback" {
+    let (bg, hbg, pbg, border, ink, hink, pink) = flat_btn_tokens(true, true)
+    assert bg == TILE && hbg == TILE && pbg == TILE
+    assert ink == MAUVE && hink == MAUVE && pink == MAUVE
+    assert border == LINE
+    let (bg, hbg, pbg, border, ink, hink, pink) = flat_btn_tokens(false, true)
+    assert bg == DEEPRED && hbg == BLOOD && pbg == CREAM
+    assert border == BLOOD && border != bg
+    assert ink == CREAM && hink == INKPLATE && pink == DEEPRED
+    assert hbg != bg && pbg != bg && pbg != hbg
+    let tile = PalRgb { r: 37, g: 24, b: 31 }
+    let line2 = PalRgb { r: 105, g: 58, b: 67 }
+    let mauve = PalRgb { r: 185, g: 159, b: 163 }
+    let cream = PalRgb { r: 243, g: 227, b: 224 }
+    let blood = PalRgb { r: 249, g: 114, b: 110 }
+    let deepred = PalRgb { r: 181, g: 32, b: 63 }
+    let inkplate = PalRgb { r: 34, g: 22, b: 25 }
+    assert pal_contrast(mauve, tile) > 4.5
+    assert pal_contrast(cream, tile) > 4.5
+    assert pal_contrast(cream, line2) > 4.5
+    assert pal_contrast(cream, deepred) > 4.5
+    assert pal_contrast(inkplate, blood) > 4.5
+    assert pal_contrast(deepred, cream) > 4.5
+}
+
+test "drag gate suppresses ticks while moving and fires one deferred refresh on exit" {
+    let s = empty_state()
+    assert !drag_tick_decision(s, 1, true).0
+    assert !drag_tick_decision(s, 1, false).1
+    s.deferred_refresh = true
+    assert !drag_tick_decision(s, 1, true).0 && !drag_tick_decision(s, 1, true).1
+    let (allowed, fire) = drag_tick_decision(s, 0, true)
+    assert allowed && fire
+    let (allowed, fire) = drag_tick_decision(s, 0, false)
+    assert allowed && !fire
+    s.deferred_refresh = false
+    assert !drag_tick_decision(s, 0, true).1
+}
+
+test "Escape and clear selection disarm the armed force batch confirmation" {
+    let s = empty_state()
+    s.batch_selected = [0u64, 1u64]
+    assert !batch_force_arm(mut s, true)
+    assert s.batch_confirm && s.batch_confirm_n == 2u64
+    disarm_batch_confirm(mut s)
+    assert !s.batch_confirm && s.batch_confirm_n == 0u64
+    assert !batch_force_arm(mut s, true)
+    assert s.batch_confirm
+    assert batch_force_arm(mut s, false)
+    assert !s.batch_confirm && s.batch_confirm_n == 0u64
+}
+
+test "documentation capture status stays short (pinning test)" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let src = std.sys.Fs.read_text("ui.blood")?
+        assert src.contains("state.status = \"Sample inventory\"")
+        let sep = "-"
+        let long = "Sample inventory ${sep} documentation capture"
+        assert !src.contains(long)
+    }
 }

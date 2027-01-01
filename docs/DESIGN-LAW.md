@@ -100,7 +100,7 @@ since artifact pinning; re-baseline every release.
 
 ## Law 7 — Universal or it doesn't ship
 
-Any Windows 10/11 x64 desktop or Store app. No hardcoded user paths —
+Any Windows 10 1607 (build 14393)+ or Windows 11 x64 desktop or Store app (AMD64 runtime). No hardcoded user paths —
 environment and Known Folders only. UAC on or off, admin or plain: each
 cell either works or refuses with a named reason, never a silent
 failure.
@@ -227,3 +227,18 @@ tracked sprint work; this section is the order of battle.
    no exceptions, no code-reading substitutes.
 5. **Possible-tier selected** (Law 4 override above). Gates before
    listing; review tree and explicit Delete are the safeguard.
+
+### Bounded carve-out: `--screenshot-dir` documentation capture
+
+`--screenshot-dir <dir>` is a narrow documentation-capture mode for
+UI-render screenshots only. It renders a deterministic generic
+`Vec<AppEntry>` fixture (no ARP/Store enumeration, no personal data,
+host paths, or user-specific versions) in a hidden window with the real native
+chrome, then writes `screenshot.png` and `about.png` into `<dir>`.
+The 18-entry fixture uses generic everyday public app names (Discord,
+Spotify, Steam, Brave, Visual Studio Code, etc.) with fixed neutral
+versions, sizes and dates for documentation rendering only; no visible
+window is shown and no focus is stolen.
+It performs no removal, scan, trace, or host state mutation, and skips all
+startup side effects (preferences, recovery sweeps, restart checks, access
+mode, refresh/icon/size/Store ticks). This carve-out does **not** count toward the owner-driven real-app verification passes in item 4; the fixture ban on behavior verification stays intact, and Law 4 is unchanged.

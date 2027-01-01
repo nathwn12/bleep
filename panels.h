@@ -1,6 +1,9 @@
 #pragma once
 #include <richedit.h>
+#include <windowsx.h>
 #include <limits.h>
+#include <stdint.h>
+#include <wchar.h>
 #include <shlobj.h>
 #include "identity.h"
 
@@ -63,12 +66,46 @@ static void panel_content(HWND body, const wchar_t *text, int confirm) {
     SendMessageW(body,EM_SETCHARFORMAT,SCF_DEFAULT,(LPARAM)&cf);
     SendMessageW(body,EM_REPLACESEL,FALSE,(LPARAM)text);
 
+    // Base tab column is 120 logical px (1800 twips), preserving the About
+    // panel geometry shared with capture.c. Widen only when a bold "Label:"
+    // prefix such as "Registered command:" (~125 logical px) would otherwise
+    // overflow into RichEdit's next default tab stop.
+    int tab_twips = MulDiv(1800,(int)dpi,96);
+    {
+        HDC dc = CreateCompatibleDC(NULL);
+        if (dc) {
+            HFONT font = CreateFontW(-MulDiv(173,(int)dpi,1440),0,0,0,FW_SEMIBOLD,0,0,0,
+                DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
+                DEFAULT_PITCH,L"Segoe UI");
+            HGDIOBJ old = font ? SelectObject(dc,font) : NULL;
+            if (font) {
+                const wchar_t *line = text;
+                while (*line) {
+                    size_t len = wcscspn(line,L"\r\n");
+                    const wchar_t *tab = wmemchr(line,L'\t',len);
+                    if (tab && tab>line && tab[-1]==L':') {
+                        SIZE sz = {0};
+                        if (GetTextExtentPoint32W(dc,line,(int)(tab-line),&sz)) {
+                            int need = (sz.cx + MulDiv(10,(int)dpi,96)) * 15;
+                            if (need>tab_twips && need<=MulDiv(420,(int)dpi,96)*15)
+                                tab_twips = need;
+                        }
+                    }
+                    line += len;
+                    while (*line==L'\r' || *line==L'\n') ++line;
+                }
+                SelectObject(dc,old);
+                DeleteObject(font);
+            }
+            DeleteDC(dc);
+        }
+    }
     PARAFORMAT2 pf = {0};
     pf.cbSize = sizeof(pf);
     pf.dwMask = PFM_SPACEAFTER | PFM_TABSTOPS;
     pf.dySpaceAfter = MulDiv(90,(int)dpi,96); // 6 logical px
     pf.cTabCount = 1;
-    pf.rgxTabs[0] = MulDiv(1800,(int)dpi,96); // 120 logical px
+    pf.rgxTabs[0] = tab_twips;
     SendMessageW(body,EM_SETSEL,0,-1);
     SendMessageW(body,EM_SETPARAFORMAT,0,(LPARAM)&pf);
     cf.dwMask = CFM_COLOR | CFM_BOLD;
@@ -93,6 +130,48 @@ static void panel_content(HWND body, const wchar_t *text, int confirm) {
     SendMessageW(body,EM_SETREADONLY,TRUE,0);
     SendMessageW(body,WM_VSCROLL,SB_TOP,0);
     SendMessageW(body,WM_SETREDRAW,TRUE,0);
+}
+
+static void panel_paint(HWND w,const panel_state *p,HDC dc) {
+    RECT r;
+    GetClientRect(w,&r);
+    panel_fill(dc,r,RGB(70,52,59));
+    InflateRect(&r,-1,-1);
+    panel_fill(dc,r,RGB(14,10,11));
+    r.bottom = panel_px(w,48);
+    panel_fill(dc,r,RGB(37,24,31));
+    int pad = panel_px(w,16);
+    RECT mark = {pad,panel_px(w,15),pad+panel_px(w,3),panel_px(w,33)};
+    panel_fill(dc,mark,RGB(249,114,110));
+    r.left = pad+panel_px(w,11);
+    r.right -= panel_px(w,52);
+    HGDIOBJ old = SelectObject(dc,p->heading);
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,RGB(243,227,224));
+    DrawTextW(dc,p->title,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+    SelectObject(dc,old);
+}
+
+static void panel_draw_button(HWND w,const panel_state *p,const DRAWITEMSTRUCT *d) {
+    RECT r = d->rcItem;
+    BOOL yes = d->hwndItem==p->yes, close = d->hwndItem==p->close;
+    BOOL down = !!(d->itemState & ODS_SELECTED);
+    panel_fill(d->hDC,r,(d->itemState & ODS_FOCUS) ? RGB(249,114,110) :
+               close ? RGB(37,24,31) : RGB(105,58,67));
+    InflateRect(&r,-panel_px(w,2),-panel_px(w,2));
+    // Match flat_btn pressed semantics (ui.blood): primary Yes and the
+    // caption-style Close keep their fill when pressed; secondary Cancel
+    // switches from PANEL to LINE2.
+    COLORREF fill = yes ? RGB(181,32,63) :
+                    close ? (down ? RGB(181,32,63) : RGB(37,24,31)) :
+                    down ? RGB(105,58,67) : RGB(46,34,38);
+    panel_fill(d->hDC,r,fill);
+    HGDIOBJ old = SelectObject(d->hDC,close ? p->heading : p->button);
+    SetBkMode(d->hDC,TRANSPARENT);
+    SetTextColor(d->hDC,RGB(243,227,224));
+    DrawTextW(d->hDC,close ? L"\x00D7" : yes ? (p->confirm==2 ? L"Save" : L"Yes") : p->confirm ? L"Cancel" : L"Close",
+              -1,&r,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+    SelectObject(d->hDC,old);
 }
 
 static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
@@ -139,44 +218,13 @@ static LRESULT CALLBACK panel_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(w,&ps);
-        RECT r;
-        GetClientRect(w,&r);
-        panel_fill(dc,r,RGB(70,52,59));
-        InflateRect(&r,-1,-1);
-        panel_fill(dc,r,RGB(14,10,11));
-        r.bottom = panel_px(w,48);
-        panel_fill(dc,r,RGB(37,24,31));
-        int pad = panel_px(w,16);
-        RECT mark = {pad,panel_px(w,15),pad+panel_px(w,3),panel_px(w,33)};
-        panel_fill(dc,mark,RGB(249,114,110));
-        r.left = pad+panel_px(w,11);
-        r.right -= panel_px(w,52);
-        HGDIOBJ old = SelectObject(dc,p->heading);
-        SetBkMode(dc,TRANSPARENT);
-        SetTextColor(dc,RGB(243,227,224));
-        DrawTextW(dc,p->title,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
-        SelectObject(dc,old);
+        panel_paint(w,p,dc);
         EndPaint(w,&ps);
         return 0;
     }
-    case WM_DRAWITEM: {
-        DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
-        RECT r = d->rcItem;
-        BOOL yes = d->hwndItem==p->yes, close = d->hwndItem==p->close;
-        BOOL down = !!(d->itemState & ODS_SELECTED);
-        panel_fill(d->hDC,r,(d->itemState & ODS_FOCUS) ? RGB(249,114,110) :
-                   close ? RGB(37,24,31) : RGB(105,58,67));
-        InflateRect(&r,-panel_px(w,2),-panel_px(w,2));
-        panel_fill(d->hDC,r,down ? RGB(105,58,67) : yes ? RGB(181,32,63) :
-                   close ? RGB(37,24,31) : RGB(46,34,38));
-        HGDIOBJ old = SelectObject(d->hDC,close ? p->heading : p->button);
-        SetBkMode(d->hDC,TRANSPARENT);
-        SetTextColor(d->hDC,RGB(243,227,224));
-        DrawTextW(d->hDC,close ? L"\x00D7" : yes ? (p->confirm==2 ? L"Save" : L"Yes") : p->confirm ? L"Cancel" : L"Close",
-                  -1,&r,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
-        SelectObject(d->hDC,old);
+    case WM_DRAWITEM:
+        panel_draw_button(w,p,(DRAWITEMSTRUCT *)lp);
         return TRUE;
-    }
     }
     return DefWindowProcW(w,msg,wp,lp);
 }
@@ -186,6 +234,10 @@ static HWND panel_button(HWND w,int id,const wchar_t *label) {
         0,0,0,0,w,(HMENU)(INT_PTR)id,GetModuleHandleW(NULL),NULL);
 }
 
+/* Define BLEEK_PANELS_DRAW_ONLY to include only the shared state/layout/
+ * drawing helpers (used by capture.c) without redefining panel_run and the
+ * exported bleek_panel / bleek_confirm / bleek_save_path symbols. */
+#ifndef BLEEK_PANELS_DRAW_ONLY
 static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int confirm,wchar_t *dest,uint32_t capacity) {
     if (owner && !(owner=GetAncestor(owner,GA_ROOT))) return dest ? -1 : 0;
     WNDCLASSW wc = {0};
@@ -235,7 +287,9 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
             BOOL disable = owner && IsWindowEnabled(owner);
             if (disable) EnableWindow(owner,FALSE);
             ShowWindow(w,SW_SHOW);
-            SetFocus(confirm==1 ? p.cancel : p.body);
+            // Enter confirms Yes/No dialogs (Escape still cancels); keep
+            // About/info and the Save-path editor focused on the body.
+            SetFocus(confirm==1 && p.yes ? p.yes : p.body);
             MSG m;
             result = 1;
             while (!p.done) {
@@ -370,3 +424,4 @@ int bleek_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
     HeapFree(GetProcessHeap(),0,dest);
     return result;
 }
+#endif /* BLEEK_PANELS_DRAW_ONLY */

@@ -21,13 +21,13 @@ The [static analysis](REA-FINDINGS.md) and [earlier layout study](UI-GAPS.md) in
 - Aimless feature accumulation: no feature that is not inventory, speed, or per-app depth.
 - Slow deep-by-default scans, unbounded recursive sweeps, or a global depth bar in the main window.
 - Hunter Mode, installation monitoring, general registry cleanup, automatic reboot or resume of unfinished vendor uninstalls, quarantine purge, or automatic deletion of uncertain matches.
-- Cross-platform support: **Windows 10/11 x64 only**.
+- Cross-platform support: **Windows 10 1607 (build 14393) or Windows 11, x64 only**.
 - Gore, shock imagery, or Blood-themed violence in the UI — Blood is the implementation language and restrained accent, not the aesthetic.
 - Telemetry, ads, startup bloat, silent deletion, or rule override of protected roots.
 
 ## Success criteria
 
-These targets are for Windows 10/11 x64. [Historical CLI measurements](PERFORMANCE.md) from 2026-12-27 used 463 apps and a pre-existing binary. They do not establish GUI latency or release performance.
+These targets are for Windows 10 1607 (build 14393) or Windows 11 x64. [Historical CLI measurements](PERFORMANCE.md) from 2026-12-27 used 463 apps and a pre-existing binary. They do not establish GUI latency or release performance.
 
 | Gate | Status |
 | --- | --- |
