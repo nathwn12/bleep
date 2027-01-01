@@ -123,7 +123,7 @@ A name match alone cannot prove ownership. Protected roots are never touched; po
 > [!IMPORTANT]
 > **Honest limits:** binaries are unsigned (`NotSigned`) and SmartScreen may warn. The interactive GUI review/delete pass (menus, panels, DPI scaling, deselect and confirmation) and the interactive installer/uninstall pass on a disposable VM remain **untested**. Static inspection does not establish compatibility on every Windows configuration. Windows 11 Snap Layouts are deferred.
 >
-> **No backwards compatibility:** 0.1.0 is a clean re-release. There is no upgrade path, no support or migration for prior `bleed` 0.1.x, and old `Software\Bleed\Recovery` records are never read or migrated; past commits remain in git history only. **No GitHub release, tag or publish has happened yet** — awaiting owner approval.
+> **No backwards compatibility:** 0.1.0 is a clean re-release. There is no upgrade path, no support or migration for prior `bleed` 0.1.x, and old `Software\Bleed\Recovery` records are never read or migrated; past commits remain in git history only. GitHub tag and release `v0.1.0` are published at https://github.com/nathwn12/bleep/releases/tag/v0.1.0 (2027-01-01).
 
 ## Build it
 

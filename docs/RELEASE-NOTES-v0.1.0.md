@@ -2,7 +2,7 @@
 
 Bleep is a clean-room uninstaller for **Windows 10 1607 (build 14393)+ or Windows 11 x64**, written in Blood. Browse desktop and Store apps, run the publisher's uninstaller, then review and confirm the files, shortcuts and registry entries left behind.
 
-> **Pre-publication status:** this is the prepared GitHub release body for `v0.1.0`. **No GitHub release, tag, repository rename or publish has happened yet** — everything is local and awaiting owner approval.
+> **Published release:** GitHub tag and release `v0.1.0` are live at https://github.com/nathwn12/bleep/releases/tag/v0.1.0 (published 2027-01-01). Its three assets match the measured SHA-256 digests in [docs/ARTIFACT-AUDIT.md](ARTIFACT-AUDIT.md).
 
 ## No backwards compatibility
 
@@ -55,7 +55,7 @@ All three files are `NotSigned`. Digests are SHA-256 of the exact files built fo
 | `Desktop\bleep\bleep-cli.exe` | 3,512,320 | `13DF154E16527A15C3DA432E32F4320F073729F7536FAC9DD7542B5EECF655D8` |
 | `Desktop\bleep\bleep-setup.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` |
 
-Full VersionInfo, PE architecture/subsystem and identity checks are in [Artifact audit](docs/ARTIFACT-AUDIT.md).
+Full VersionInfo, PE architecture/subsystem and identity checks are in [Artifact audit](ARTIFACT-AUDIT.md).
 
 ## Build and verify
 
@@ -73,4 +73,4 @@ Get-AuthenticodeSignature $assets | Select-Object Path, Status
 
 ## Licenses
 
-Bleep is MIT licensed: [LICENSE](LICENSE). Bundled/third-party notices: [Blood license](BLOOD-LICENSE.txt), [Cinzel OFL](assets/fonts/Cinzel-OFL.txt), [Inter OFL](assets/fonts/Inter-OFL.txt), [IBM Plex Mono OFL](assets/fonts/IBMPlexMono-OFL.txt). Only Cinzel-Bold is embedded in the app; Inter and IBM Plex Mono licenses are shipped in `assets/fonts/`, but those faces are not embedded.
+Bleep is MIT licensed: [LICENSE](../LICENSE). Bundled/third-party notices: [Blood license](../BLOOD-LICENSE.txt), [Cinzel OFL](../assets/fonts/Cinzel-OFL.txt), [Inter OFL](../assets/fonts/Inter-OFL.txt), [IBM Plex Mono OFL](../assets/fonts/IBMPlexMono-OFL.txt). Only Cinzel-Bold is embedded in the app; Inter and IBM Plex Mono licenses are shipped in `assets/fonts/`, but those faces are not embedded.

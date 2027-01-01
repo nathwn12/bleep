@@ -1,6 +1,6 @@
 # Roadmap
 
-## 0.1.0 · Bleep candidate
+## 0.1.0 · Bleep (published)
 
 Bleep targets Windows 10 1607 (build 14393) or Windows 11 x64 (AMD64 runtime) and ships as both a portable edition (`bleep.exe` + `bleep-cli.exe`) and an installer edition (`bleep-setup.exe` built from `installer/bleep.iss`, including `generated/installer.inc.iss`). All identity and version values are generated from `bleep.conf` by `sync-config.ps1`. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
 

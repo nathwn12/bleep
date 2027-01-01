@@ -17,7 +17,7 @@ Two editions ship from the same code, with all product identity and version take
 | `Desktop\bleep\bleep-cli.exe` | 3,512,320 | `13DF154E16527A15C3DA432E32F4320F073729F7536FAC9DD7542B5EECF655D8` | `NotSigned` |
 | `Desktop\bleep\bleep-setup.exe` | 3,476,435 | `035A44AC2CAB9BD4090EEA0D551447712A602B41DFDB4D73505CB432D792F364` | `NotSigned` |
 
-Documentation capture (measured): `docs/screenshot.png` (113,410 B, `16477115A3D1374A43CA564B19EECD764B47EB52DC70FD071A006DC2601CCA77`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The ready-to-paste GitHub release body is in [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md). **No GitHub release, tag or publish has happened yet.**
+Documentation capture (measured): `docs/screenshot.png` (113,410 B, `16477115A3D1374A43CA564B19EECD764B47EB52DC70FD071A006DC2601CCA77`). VersionInfo, PE details and the config-driven identity check are in [Artifact audit](docs/ARTIFACT-AUDIT.md). The published GitHub release body is in [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md). GitHub tag and release `v0.1.0` are published at https://github.com/nathwn12/bleep/releases/tag/v0.1.0 (2027-01-01).
 
 ## No backwards compatibility
 
@@ -35,7 +35,7 @@ Select an app and press **Enter** to open the Action menu, then choose **Uninsta
 
 ## Verification
 
-Reproduce the measurements from the candidate assets:
+Reproduce the measurements from the published release assets:
 
 ```powershell
 $assets = @("$env:USERPROFILE\Desktop\bleep\bleep.exe", "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe", "$env:USERPROFILE\Desktop\bleep\bleep-setup.exe")

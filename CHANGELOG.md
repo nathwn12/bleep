@@ -2,7 +2,7 @@
 
 ## 0.1.0 · Bleep
 
-Rebranded from the earlier 0.1.x line to **Bleep 0.1.0** for **Windows 10 1607 (build 14393)+ or Windows 11 x64**. All three final artifacts are unsigned (`NotSigned`); measured SHA-256 digests, byte sizes, PE details and VersionInfo are in [Artifact audit](docs/ARTIFACT-AUDIT.md) and [RELEASE.md](RELEASE.md); the ready-to-paste GitHub release body is [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md).
+Rebranded from the earlier 0.1.x line to **Bleep 0.1.0** for **Windows 10 1607 (build 14393)+ or Windows 11 x64**. All three final artifacts are unsigned (`NotSigned`); measured SHA-256 digests, byte sizes, PE details and VersionInfo are in [Artifact audit](docs/ARTIFACT-AUDIT.md) and [RELEASE.md](RELEASE.md); the published GitHub release body is [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md).
 
 - **No backwards compatibility:** 0.1.0 is a clean re-release under the new name and identity. All support for previous `bleed` 0.1.x versions is dropped — no upgrade path, no in-place upgrade, no migration of legacy settings or recovery keys, and no compatibility with prior releases. Past commits remain in git history only; the new AppId and `Software\Bleep\Recovery` key are informational facts about 0.1.0's own identity, not migration support.
 
@@ -13,7 +13,7 @@ Rebranded from the earlier 0.1.x line to **Bleep 0.1.0** for **Windows 10 1607 (
 - **Optional auto-depth-scan + mandatory confirmation:** GUI setting for the post-removal in-depth leftover scan, on by default and can be disabled. All detected matches start selected, including possible-tier matches (visually marked); **checked leftovers are never deleted automatically** and require **Delete selected (N)** after review.
 - **Forced batch removal:** GUI multi-select **Force Removal** (`Shift+Del`) acts on every selected program; CLI `--force-batch` checks force quarantine eligibility for an exact-name batch and requires `--yes` to execute; the installer's uninstaller offers **Force selected (N) (restart)** (checked items only; unchecked items are never deleted).
 - **Headless documentation capture:** `--screenshot-dir <dir>` writes `docs/screenshot.png` from an 18-entry deterministic everyday public-app fixture (Discord, Spotify, Steam, Brave, Visual Studio Code, etc.) with fixed neutral versions, sizes and dates, rendered in a hidden window with no visible window or focus steal, no host paths or owner-specific data, and no removal, scan or trace; it does not count as owner-driven GUI verification.
-- **Verification:** `blood check` ok; `blood lint` 0 errors / 0 warnings; `blood test` 279 passed / 0 failed / 0 refused; `build.ps1` ok; `ISCC` 0 warnings; readme-kit lint PASS. Unsigned; the interactive GUI review/delete pass and installer/uninstall interactive pass on a disposable VM remain untested. No GitHub release, tag or publish has happened yet.
+- **Verification:** `blood check` ok; `blood lint` 0 errors / 0 warnings; `blood test` 279 passed / 0 failed / 0 refused; `build.ps1` ok; `ISCC` 0 warnings; readme-kit lint PASS. Unsigned; the interactive GUI review/delete pass and installer/uninstall interactive pass on a disposable VM remain untested. GitHub tag and release `v0.1.0` are published at https://github.com/nathwn12/bleep/releases/tag/v0.1.0 (2027-01-01).
 
 ## Historical 0.1.x entries (superseded)
 
@@ -45,18 +45,18 @@ Bug-hunter fix round (2026-12-28):
 - Chunked cleans ignore selection toggles while deleting; a stale trace cache key no longer makes reopened dialogs report "nothing detected".
 - Bogus purge-tag refusal dropped from ~15 s to ~1.5 s (no service/process enumeration in orphan-root collection).
 
-### [0.1.1](https://github.com/nathwn12/bleep/releases/tag/v0.1.1) · 2026-12-29 (superseded)
+### 0.1.1 · 2026-12-29 (superseded, git-history only; no GitHub tag)
 
 - Version bump to 0.1.1 (Windows file version 0.1.1.0), single-sourced from `theme.blood` at the time.
 - Folder-size batch now retries a transiently failed measure on a later sweep (up to three attempts) instead of settling as unknown forever; regression test added (246 tests).
 
-### [0.1.0](https://github.com/nathwn12/bleep/releases/tag/v0.1.0) · 2026-12-28 (superseded)
+### 0.1.0 · 2026-12-28 (superseded, pre-rebrand; git-history only; v0.1.0 tag reused for the 2027-01-01 Bleep release)
 
 First public release for Windows 10 and 11 x64; identity was hardcoded in `theme.blood`, `package.blood` and C sources before the `bleep.conf` migration.
 
 - Find desktop and Store apps by typing in the inventory. Use the Action menu, right-click or keyboard shortcuts to start removal.
 - Review grouped leftovers with one selection count. Files appear beneath their folders.
-- Force Removal can clean findings and recycle the installation folder automatically. Review the [recovery limits](README.md#what-can-be-recovered) before use.
+- Force Removal can clean findings and recycle the installation folder automatically. Review the [recovery limits](README.md#safety-and-recovery) before use.
 - Command-line removal: `bleep.exe --batch "App Name" --yes` runs the vendor uninstaller; add `--force-batch` for Force Removal without the window.
 - Leftover tracing also probes install-folder stem names (no-space variants) for data folders and application registry keys.
 - Built with Blood 0.0.25; `blood lint` reports no warnings.
