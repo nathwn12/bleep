@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 /// 100 ms bounded wait per poll (~30 s ceiling, no unbounded headless loops).
 pub const BATCH_MAX_POLLS: u64 = 300
@@ -26,7 +26,7 @@ pub fn filter_checked_trace(report: str) -> str {
         let row = if line.ends_with("\r") { line[0..line.len() - 1u64].clone() } else { line.clone() }
         if row.trim().len() == 0u64 { continue }
         if batch_trace_line_conf(row) >= 1i64 {
-            // Bleed's own recovery data is never a batch target's leftover.
+            // Bleek's own recovery data is never a batch target's leftover.
             let cols = row.split("\t")
             if cols.len() >= 3u64 && is_self_artifact(cols[2].trim()) { continue }
             out.push(row)
@@ -79,15 +79,15 @@ pub fn batch_recovery_tag(a: AppEntry) -> str needs { WinRegSys } {
     if !std.os.windows() { return "" }
     let src = a.source.trim().lower()
     if src.len() == 0u64 { return "" }
-    let root = "Software\\Bleed\\Recovery"
+    let root = "${REG_KEY}\\Recovery"
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         let tags = list_reg_keys_capped(hive, root, 256)
         for t in tags {
             if t.len() != 38u64 || !t.starts_with("{") || !is_guid_like(t) { continue }
             let sub = "${root}\\${t}"
-            let .Some(orig) = read_reg_str(hive, sub, "BleedOriginalSource") else { continue }
+            let .Some(orig) = read_reg_str(hive, sub, "BleekOriginalSource") else { continue }
             if orig.trim().lower() != src { continue }
-            let .Some(_) = read_reg_str(hive, sub, "BleedQuarantinePath") else { continue }
+            let .Some(_) = read_reg_str(hive, sub, "BleekQuarantinePath") else { continue }
             return t.clone()
         }
     }
@@ -295,7 +295,7 @@ pub fn findings_failure_reason(report: str) -> str {
 
 /// Native findings manifest text for a recovery tag, from either hive.
 pub fn findings_manifest_for_tag(tag: str) -> str needs { WinRegSys } {
-    let sub = "Software\\Bleed\\Recovery\\${tag}"
+    let sub = "${REG_KEY}\\Recovery\\${tag}"
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         if read_reg_str(hive, sub, "FindingsReport") is .Some(text) { return text }
     }
@@ -304,7 +304,7 @@ pub fn findings_manifest_for_tag(tag: str) -> str needs { WinRegSys } {
 
 /// Native trace manifest text for a recovery tag, from either hive.
 pub fn trace_manifest_for_tag(tag: str) -> str needs { WinRegSys } {
-    let sub = "Software\\Bleed\\Recovery\\${tag}"
+    let sub = "${REG_KEY}\\Recovery\\${tag}"
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         if read_reg_str(hive, sub, "TraceReport") is .Some(text) { return text }
     }
@@ -348,10 +348,10 @@ fn wait_removal(a: AppEntry, code: str, msi: bool) -> str needs { WinNativeSys }
 }
 
 /// Tag for a batch trace clean: the quarantine recovery tag when one
-/// exists, else the shared ephemeral bleed-clean tag (deleted at exit by
+/// exists, else the shared ephemeral bleek-clean tag (deleted at exit by
 /// the native cleaner on full success, or explicitly after harvest).
 pub fn batch_clean_tag(tag: str) -> str {
-    if tag.len() > 0u64 { tag.clone() } else { "bleed-clean" }
+    if tag.len() > 0u64 { tag.clone() } else { "bleek-clean" }
 }
 
 /// Clean checked traces left after a successful standard removal.
@@ -359,14 +359,14 @@ pub fn batch_clean_tag(tag: str) -> str {
 fn clean_standard_traces(traced: i32, report: str) -> str needs { WinNativeSys, WinRegSys } {
     let checked = filter_checked_trace(report)
     if checked.len() == 0u64 {
-        // Law 9: a stale bleed-clean root from a prior partial run must
+        // Law 9: a stale bleek-clean root from a prior partial run must
         // not survive between operations even when nothing is checked.
-        let _ = WinNativeSys.delete_recovery_tag(wide("bleed-clean"))
+        let _ = WinNativeSys.delete_recovery_tag(wide("bleek-clean"))
         return ""
     }
-    let cleaned = WinNativeSys.clean_trace(wide(checked), wide("bleed-clean"), 1)
+    let cleaned = WinNativeSys.clean_trace(wide(checked), wide("bleek-clean"), 1)
     if cleaned < 0i32 {
-        let _ = WinNativeSys.delete_recovery_tag(wide("bleed-clean"))
+        let _ = WinNativeSys.delete_recovery_tag(wide("bleek-clean"))
         return "trace cleanup failed (${cleaned})"
     }
     // Harvest whenever a clean ran (cleaned>=0): rc==0 covers both
@@ -375,9 +375,9 @@ fn clean_standard_traces(traced: i32, report: str) -> str needs { WinNativeSys, 
     // Gating on cleaned>0 misreads all-fail as a clean success.
     // The shared tag root is deleted after harvest on every path
     // (Law 9), including partial failure.
-    let manifest = trace_manifest_for_tag("bleed-clean")
+    let manifest = trace_manifest_for_tag("bleek-clean")
     let detail = failure_detail(manifest)
-    let _ = WinNativeSys.delete_recovery_tag(wide("bleed-clean"))
+    let _ = WinNativeSys.delete_recovery_tag(wide("bleek-clean"))
     if detail.len() > 0u64 { return detail }
     format_trace_detail_trunc(traced, Option.Some(cleaned), trace_truncated_count(report))
 }
@@ -423,7 +423,7 @@ fn run_standard(a: AppEntry, code: str, silent: bool) -> str needs { WinNativeSy
         return batch_report_line(a.name, "refused", "Windows Installer failed to start")
     }
     // --silent prefers the registered QuietUninstallString (native
-    // bleed_uninstall_quiet); without it the historical heuristic runs.
+    // bleek_uninstall_quiet); without it the historical heuristic runs.
     let ready = if silent {
         WinNativeSys.uninstall_quiet(0, wide(a.source), wide(a.name), wide(a.uninstall_string), 0)
     } else {
@@ -479,7 +479,7 @@ fn run_force(a: AppEntry, code: str, dry_run: bool) -> str needs { WinNativeSys,
             let remains = if tag.len() > 0u64 { "quarantine remains" } else { "removed" }
             return batch_report_line(a.name, "removed", "${remains}; ${format_trace_detail_trunc(traced, Option.None, trace_truncated_count(report))}")
         }
-        // Tagless retry: clean under the ephemeral bleed-clean tag and
+        // Tagless retry: clean under the ephemeral bleek-clean tag and
         // delete it after harvest (Law 9) instead of silently skipping.
         let eff_tag = batch_clean_tag(tag.clone())
         let cleaned = 0i32
@@ -524,7 +524,7 @@ fn run_force(a: AppEntry, code: str, dry_run: bool) -> str needs { WinNativeSys,
     let tag = batch_recovery_tag(a.clone())
     // Tagless batch trace-clean (Law 9 / brutal decision 3): with no
     // quarantine tag, clean checked traces in-run under the ephemeral
-    // bleed-clean manifest and delete that tag root after harvest.
+    // bleek-clean manifest and delete that tag root after harvest.
     let eff_tag = batch_clean_tag(tag.clone())
     let cleaned = 0i32
     if checked.len() > 0u64 { cleaned = WinNativeSys.clean_trace(wide(checked), wide(eff_tag.clone()), 1) }
@@ -616,9 +616,9 @@ test "resolve batch reports missing and ambiguous names" {
     assert missing[1].contains("ambiguous")
 }
 
-test "batch clean tag falls back to ephemeral bleed-clean" {
+test "batch clean tag falls back to ephemeral bleek-clean" {
     assert batch_clean_tag("{12345678-1234-1234-1234-1234567890AB}") == "{12345678-1234-1234-1234-1234567890AB}"
-    assert batch_clean_tag("") == "bleed-clean"
+    assert batch_clean_tag("") == "bleek-clean"
 }
 
 test "batch report formatting" {
@@ -675,9 +675,9 @@ test "trace line filtering keeps conf>=1" {
     assert filter_checked_trace("") == ""
     assert filter_checked_trace("1\t2\tC:\\App\\a.lnk\t\n") == "1\t2\tC:\\App\\a.lnk\t\n"
     assert filter_checked_trace("1\t2\tC:\\App\\a.lnk\t\r\n") == "1\t2\tC:\\App\\a.lnk\t\n"
-    // Bleed's own recovery artifacts are never a batch target's leftover.
-    assert filter_checked_trace("2\t2\tHKCU\\SOFTWARE\\Bleed\\Recovery\\bleed-clean\\Trace\tmanifest\n") == ""
-    assert filter_checked_trace("2\t2\tHKLM\\Software\\Bleed\\Recovery\\x\tmanifest\n1\t2\tC:\\App\\a.lnk\towned\n") == "1\t2\tC:\\App\\a.lnk\towned\n"
+    // Bleek's own recovery artifacts are never a batch target's leftover.
+    assert filter_checked_trace("2\t2\tHKCU\\${REG_KEY}\\Recovery\\bleek-clean\\Trace\tmanifest\n") == ""
+    assert filter_checked_trace("2\t2\tHKLM\\${REG_KEY}\\Recovery\\x\tmanifest\n1\t2\tC:\\App\\a.lnk\towned\n") == "1\t2\tC:\\App\\a.lnk\towned\n"
 }
 
 test "findings manifest failures parse KIND PATH DISP ERR lines" {

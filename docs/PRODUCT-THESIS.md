@@ -1,14 +1,14 @@
 # Product thesis: fast inventory, deliberate removal
 
-Bleed 0.1.1 opens on desktop applications. Keep startup work small and reserve detailed inspection for the application the user chooses.
+Bleek 1.0.0 opens on desktop applications. Keep startup work small and reserve detailed inspection for the application the user chooses.
 
 ## Workflow
 
 1. Search the desktop inventory (Microsoft apps included by default), toggle **View → Hide Microsoft apps**, or switch to **View → Microsoft Store apps**. Store enumeration starts only when requested.
 2. Review the target and choose the registered uninstaller or, for eligible installations, force removal. Check registration again before treating removal as complete.
-3. Review leftovers. A match is evidence for inspection, not permission to delete.
+3. Review leftovers. A match is evidence for inspection, not permission to delete; checked items are deleted only after the explicit **Delete selected (N)** confirmation.
 
-In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleed schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+In the findings footer, **Delete selected (N)** sits beside **Close**. N counts checked items and requires a confirming click; Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
 **Recovery has limits.** Undo applies to the latest supported quarantine in the current process. It cannot reverse a vendor uninstall. See [removal and recovery](UNINSTALLERS.md).
 

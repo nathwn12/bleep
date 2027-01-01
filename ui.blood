@@ -1,6 +1,6 @@
-namespace bleed
+namespace bleek
 
-// Native Windows 10/11 UI for bleed. Canonical nathwn colour system (SSOT.md).
+// Native Windows 10/11 UI for bleek. Canonical nathwn colour system (SSOT.md).
 // Speed is the promise: main window loads ARP inventory immediately; depth is per-app.
 
 // Canonical nathwn palette, verbatim.
@@ -86,6 +86,7 @@ pub enum UiMsg {
     DepthPrepareChoice { native: bool },
     DepthMode { mode: u8 },
     RestoreToggle,
+    AutoDepthToggle,
     StoreTick,
     IconTick,
     SizeTick,
@@ -205,6 +206,7 @@ pub struct AppState {
     pub trace_checked: Vec<bool> = []
     pub trace_cleaned: u64 = 0
     pub restore_point: bool = false,
+    pub auto_depth_scan: bool = true,
     pub store_tab: bool = false,
     pub store_loading: bool = false,
     pub store_loaded: bool = false
@@ -329,6 +331,7 @@ pub fn empty_state() -> AppState {
         trace_lines: [],
         trace_checked: [],
         trace_cleaned: 0,
+        auto_depth_scan: true,
         inventory_ms: 0,
         depth_ms: 0,
         depth_surfaces: 0,
@@ -376,7 +379,8 @@ pub fn save_view_prefs(s: AppState) -> i32 needs { WinNativeSys } {
     let c = WinNativeSys.pref(wide("ColDate"), s.col_date.to_i32(), 0)
     let d = WinNativeSys.pref(wide("SortCol"), s.sort_col.to_i32(), 3)
     let e = WinNativeSys.pref(wide("SortDesc"), if s.sort_desc { 1 } else { 0 }, 1)
-    if a < 0 || b < 0 || c < 0 || d < 0 || e < 0 { -1 } else { 0 }
+    let f = WinNativeSys.pref(wide("AutoDepthScan"), if s.auto_depth_scan { 1 } else { 0 }, 1)
+    if a < 0 || b < 0 || c < 0 || d < 0 || e < 0 || f < 0 { -1 } else { 0 }
 }
 
 fn pref_col(key: str, lo: f32, hi: f32) -> f32 needs { WinNativeSys } {
@@ -386,6 +390,30 @@ fn pref_col(key: str, lo: f32, hi: f32) -> f32 needs { WinNativeSys } {
 
 pub fn valid_sort_col(col: u8) -> bool {
     col == 0u8 || col == 2u8 || col == 3u8
+}
+
+/// Auto leftover scan preference: unset (-1) keeps the default ON so "auto"
+/// scanning works out of the box; 0 disables it, 1 enables it.
+pub fn pref_auto_depth_scan(raw: i32) -> bool {
+    if raw < 0 { true } else { raw != 0 }
+}
+
+pub fn auto_scan_toggle_label(s: AppState) -> str {
+    if s.auto_depth_scan { "Auto scan: on" } else { "Auto scan: off" }
+}
+
+pub fn flip_auto_depth_scan(mut s: AppState) {
+    s.auto_depth_scan = !s.auto_depth_scan
+    s.status = if s.auto_depth_scan {
+        "Auto leftover scan is on. Leftovers are scanned for review; deletion still needs your confirmation."
+    } else {
+        "Auto leftover scan is off. Review traced leftovers or scan again; deletion still needs your confirmation."
+    }
+}
+
+pub fn toggle_auto_depth_pref(mut s: AppState) -> i32 needs { WinNativeSys } {
+    flip_auto_depth_scan(mut s)
+    WinNativeSys.pref(wide("AutoDepthScan"), if s.auto_depth_scan { 1 } else { 0 }, 1)
 }
 
 pub fn sort_col_from_pref(col: i32) -> u8 {
@@ -401,6 +429,7 @@ pub fn load_view_prefs(mut s: AppState) needs { WinNativeSys } {
     s.sort_col = sort_col_from_pref(col)
     s.sort_desc = WinNativeSys.pref(wide("SortDesc"), -1, 1) != 0
     s.restore_point = WinNativeSys.pref(wide("RestorePoint"), -1, 0) == 1
+    s.auto_depth_scan = pref_auto_depth_scan(WinNativeSys.pref(wide("AutoDepthScan"), -1, 1))
 }
 
 pub fn fmt_int(n: u64) -> str {
@@ -574,7 +603,7 @@ pub fn app_tile(mut v: ui.View<UiMsg>, key: str, name: str, pt: f32) {
     }
 }
 
-/// Native app icon from assets/bleed.ico (ui.IconKind.File) when present.
+/// Native app icon from assets/bleek.ico (ui.IconKind.File) when present.
 pub fn app_icon(mut v: ui.View<UiMsg>, key: str, name: str, pt: f32, img: Option<ui.ImageId>) {
     if img is .Some(id) && !id.is_none() {
         v.image_styled(key, ui.Size { w: pt, h: pt }, id, v.style(ui.Style { radius: 2.0, ..ui.Style.plain() }))
@@ -764,8 +793,8 @@ pub fn top_bar(mut v: ui.View<UiMsg>, s: AppState, compact: bool) {
     let small = v.width() < 720.0
     v.row("topbar", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, style: bar }) { mut v =>
         v.row("brand-box", ui.Box { w: .Fixed(196.0), h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            app_icon(mut v, "bleed-ico", "bleed", 18.0, s.brand)
-            txt(mut v, "brand", "BLEED", 16.0, s.display_face, BLOOD)
+            app_icon(mut v, "bleek-ico", "bleek", 18.0, s.brand)
+            txt(mut v, "brand", DISPLAY, 16.0, s.display_face, BLOOD)
             let pill = v.style(ui.Style {
                 bg: .Some(PANEL),
                 hover_bg: .Some(LINE),
@@ -787,6 +816,7 @@ pub fn top_bar(mut v: ui.View<UiMsg>, s: AppState, compact: bool) {
         menubar_btn(mut v, "mb-action", "Action", 58.0, 2u8)
         menubar_btn(mut v, "mb-view", "View", 52.0, 3u8)
         menubar_btn(mut v, "mb-help", "Help", 52.0, 4u8)
+        flat_btn(mut v, "auto-scan-toggle", auto_scan_toggle_label(s), .Fixed { pt: 112.0 }, 24.0, 11.0, s.auto_depth_scan, false, UiMsg.AutoDepthToggle)
         v.spacer("mb-space", ui.Sizing.Fill, ui.Sizing.Hug)
     }
     divider(mut v, "topbar-rule", LINE)
@@ -1148,15 +1178,15 @@ pub fn load_icon_batch(mut s: AppState, host: u64) -> u64 needs { ui.WindowHost,
 }
 
 /// Startup sweep (Law 9): delete ephemeral recovery roots a killed prior
-/// process may have stranded — bleed-clean* tags, trace-only GUID chunk
+/// process may have stranded — bleek-clean* tags, trace-only GUID chunk
 /// tags, and Owned manifests — in both hives. The native delete refuses
 /// any tag carrying a quarantine record, so purge/restore roots survive.
 fn sweep_stale_recovery_tags() needs { WinNativeSys, WinRegSys } {
-    let root = "Software\\Bleed\\Recovery"
+    let root = "${REG_KEY}\\Recovery"
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         for tag in list_reg_keys_capped(hive, root, 256) {
             let lower = tag.lower()
-            if lower.starts_with("bleed-clean") || lower.starts_with("owned-{") || (tag.len() == 38u64 && is_guid_like(tag)) {
+            if lower.starts_with("bleek-clean") || lower.starts_with("owned-{") || (tag.len() == 38u64 && is_guid_like(tag)) {
                 let _ = WinNativeSys.delete_recovery_tag(wide(tag))
             }
         }
@@ -1176,14 +1206,14 @@ pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs
     state.status = restart_note(WinNativeSys.restart_status())
     if state.status.len() == 0u64 {
         let pending = WinNativeSys.pending_reboot()
-        if pending > 0 { state.status = "Pending reboot detected (${pending}). Reopen Bleed after restarting." }
+        if pending > 0 { state.status = "Pending reboot detected (${pending}). Reopen ${DISPLAY} after restarting." }
     }
     if target.len() > 0 {
         let row = std.u64.MAX
         let i = 0u64
         for a in state.apps {
             if a.name.lower() == target.lower() {
-                if row != std.u64.MAX { let _ = emit("Multiple matches. Select a unique program in Bleed.\n"); return 2 }
+                if row != std.u64.MAX { let _ = emit("Multiple matches. Select a unique program in ${DISPLAY}.\n"); return 2 }
                 row = i
             }
             i = i + 1
@@ -1209,7 +1239,7 @@ pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs
     let alive = true
     while alive {
         alive = r.next(mut state, |s, mut sh| {
-            sh.window_with(WinId.Main, "BLEED $VERSION", main_window_spec(s.main_hwnd != 0u64))
+            sh.window_with(WinId.Main, "${DISPLAY} $VERSION", main_window_spec(s.main_hwnd != 0u64))
             sh.on_close(UiMsg.WinClose { win: 0u8 })
             sh.on_change(|info| -> UiMsg { UiMsg.RowsResize { view_h: info.h - 150.0 } })
             if !s.chrome_applied {
@@ -1244,7 +1274,7 @@ pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs
                 sh.every("batch-tick", std.time.millis(500i64), UiMsg.BatchTick)
             }
             if s.depth_open {
-                let title = "Bleed · ${depth_app_name(s)}"
+                let title = "${DISPLAY} · ${depth_app_name(s)}"
                 sh.window_with(WinId.Depth, title, depth_window_spec(s.depth_hwnd != 0u64))
                 sh.on_close(UiMsg.CloseDepth)
                 if (s.handed_off && !s.removal_done && s.depth_step == 2u8) || (s.depth_step == 1u8 && s.force_result == -25) {
@@ -1330,8 +1360,8 @@ pub fn run_gui(target: str, force: bool) -> u8 needs { ui.WindowHost, std.sys.Fs
 pub fn main_window_spec(visible: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size { w: 588.0, h: 825.0 },
-            min: .Some(ui.app.Size { w: 576.0, h: 500.0 }),
+            initial_size: ui.Size { w: 588.0, h: 825.0 },
+            min: .Some(ui.Size { w: 576.0, h: 500.0 }),
             toolbar: .None,
             close: .Close,
             visible,
@@ -1348,8 +1378,8 @@ pub fn main_window_spec(visible: bool) -> ui.app.WindowSpec {
 pub fn depth_window_spec(visible: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size { w: 720.0, h: 560.0 },
-            min: .Some(ui.app.Size { w: 576.0, h: 480.0 }),
+            initial_size: ui.Size { w: 720.0, h: 560.0 },
+            min: .Some(ui.Size { w: 576.0, h: 480.0 }),
             toolbar: .None,
             close: .Close,
             visible,
@@ -1432,7 +1462,7 @@ pub fn trace_line_path(line: str) -> str {
     cols[2].trim().clone()
 }
 
-/// True when the traced path is Bleed's own recovery key or quarantine folder.
+/// True when the traced path is Bleek's own recovery key or quarantine folder.
 pub fn trace_line_self_artifact(line: str) -> bool {
     if !trace_line_ok(line) { return false }
     is_self_artifact(trace_line_path(line))
@@ -1777,9 +1807,9 @@ pub fn trace_drop_missing(lines: [str], checked: [bool], alive: [bool]) -> (Vec<
 }
 
 pub fn set_trace_from_report(mut s: AppState, report: str) {
-    // Bleed's own recovery artifacts are never another app's footprint:
-    // drop them here (state, not just the view) unless the app IS Bleed.
-    let keep_self = if s.depth_app is .Some(a) { a.name.trim().lower() == "bleed" } else { false }
+    // Bleek's own recovery artifacts are never another app's footprint:
+    // drop them here (state, not just the view) unless the app IS Bleek.
+    let keep_self = if s.depth_app is .Some(a) { a.name.trim().lower() == NAME } else { false }
     let lines: Vec<str> = []
     for raw in report.lines() {
         let line = raw.trim()
@@ -1828,21 +1858,21 @@ pub fn capture_trace(mut s: AppState) needs { WinNativeSys } {
 
 /// Find the current force-removed app's recovery tag in per-user or machine recovery keys.
 /// Only brace-wrapped 38-char GUID tags with both original source and quarantine
-/// path are eligible for bleed_purge.
+/// path are eligible for bleek_purge.
 fn recovery_tag(s: AppState) -> str needs { WinRegSys } {
     if !std.os.windows() { return "" }
     let .Some(a) = s.depth_app else { return "" }
     let src = a.source.trim().lower()
     if src.len() == 0u64 { return "" }
-    let root = "Software\\Bleed\\Recovery"
+    let root = "${REG_KEY}\\Recovery"
     for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         let tags = list_reg_keys_capped(hive, root, 256)
         for tag in tags {
             if tag.len() != 38u64 || !tag.starts_with("{") || !is_guid_like(tag) { continue }
             let sub = "${root}\\${tag}"
-            let .Some(orig) = read_reg_str(hive, sub, "BleedOriginalSource") else { continue }
+            let .Some(orig) = read_reg_str(hive, sub, "BleekOriginalSource") else { continue }
             if orig.trim().lower() != src { continue }
-            let .Some(_) = read_reg_str(hive, sub, "BleedQuarantinePath") else { continue }
+            let .Some(_) = read_reg_str(hive, sub, "BleekQuarantinePath") else { continue }
             return tag.clone()
         }
     }
@@ -1863,7 +1893,7 @@ fn access_label(mode: i32) -> str {
 }
 
 fn restart_note(rc: i32) -> str {
-    if rc == 1 { return "Restart pending. Reopen Bleed after restarting." }
+    if rc == 1 { return "Restart pending. Reopen ${DISPLAY} after restarting." }
     if rc == 2 { return "Restart verified: pending registrations removed." }
     if rc == 3 { return "After restart: a program remains registered. Review installed programs." }
     if rc < 0 { return "Could not verify pending restarts." }
@@ -1888,7 +1918,7 @@ fn force_hint(code: i32) -> str {
     if code == -3 { return "Folder sent to the Recycle Bin but the registration could not be removed. Restore the folder from the Recycle Bin, then retry force removal." }
     if code == -1 { return "Uninstall cancelled." }
     if code == -2 { return "Windows could not start the uninstaller as a standard user." }
-    if code == -4 { return "The vendor requires elevation. Bleed cannot elevate this command safely." }
+    if code == -4 { return "The vendor requires elevation. ${DISPLAY} cannot elevate this command safely." }
     if code == -21 { return "No uninstall command registered. Check Force removal." }
     if code == -22 { return "Unsupported command or missing uninstaller. Check Force removal." }
     if code == -23 { return "Windows Installer could not verify this product code and name." }
@@ -1900,7 +1930,7 @@ fn force_hint(code: i32) -> str {
 fn removal_hint(s: AppState) -> str {
     if s.force_result == -25 { return force_hint(-25) }
     if !s.depth_native { return force_hint(s.force_result) }
-    if s.native_ready == -7 { return "Provisioned for all users but not installed for this user. Bleed cannot remove it for the current user." }
+    if s.native_ready == -7 { return "Provisioned for all users but not installed for this user. ${DISPLAY} cannot remove it for the current user." }
     if s.native_ready == -21 { return "No uninstall command registered. Check Force removal." }
     if s.native_ready == -22 { return "Unsupported command or missing uninstaller. Check Force removal." }
     if s.native_ready == -23 { return "Windows Installer could not verify this product code and name." }
@@ -2097,7 +2127,7 @@ fn prune_stale_trace_files(mut s: AppState) needs { WinRegSys, std.sys.Env } {
     s.trace_checked = nc
 }
 
-const CLEAN_FALLBACK_TAG: str = "bleed-clean"
+const CLEAN_FALLBACK_TAG: str = "bleek-clean"
 
 /// Trace/depth lines cleaned per UI tick during a chunked step-3 clean.
 const CLEAN_CHUNK: u64 = 16u64
@@ -2105,12 +2135,12 @@ const CLEAN_CHUNK: u64 = 16u64
 /// Per-chunk manifest tag for multi-chunk cleans: every chunk gets its own
 /// manifest root so chunk N+1 cannot wipe or misattribute chunk N's registry
 /// backups. Single-chunk cleans keep the base tag (native wipe-at-create
-/// makes reuse safe). GUID bases mint a fresh GUID per chunk; the bleed-clean
-/// fallback uses bleed-clean-c<N> (deleted by the native cleaner on success).
+/// makes reuse safe). GUID bases mint a fresh GUID per chunk; the bleek-clean
+/// fallback uses bleek-clean-c<N> (deleted by the native cleaner on success).
 fn clean_tag_for_chunk(s: AppState, chunk_ix: u64, multi: bool) -> str needs { WinNativeSys, WinRegSys } {
     let base = cleanup_recovery_tag(s)
     if base.len() == 0u64 || !multi { return base }
-    if base == CLEAN_FALLBACK_TAG { return "bleed-clean-c${chunk_ix}" }
+    if base == CLEAN_FALLBACK_TAG { return "bleek-clean-c${chunk_ix}" }
     let buf: Vec<u16> = []
     let i: u64 = 0
     while i < 40u64 { buf.push(0u16); i = i + 1 }
@@ -2119,12 +2149,12 @@ fn clean_tag_for_chunk(s: AppState, chunk_ix: u64, multi: bool) -> str needs { W
         let g = utf16_to_str(buf.view_of())
         if g.len() == 38u64 { return g }
     }
-    "bleed-clean-c${chunk_ix}"
+    "bleek-clean-c${chunk_ix}"
 }
 
 /// Record a minted per-chunk tag. Recorded tags are deleted at
 /// operation end. The base tag is recorded only when it is the
-/// bleed-clean fallback: a purge/quarantine GUID base must survive
+/// bleek-clean fallback: a purge/quarantine GUID base must survive
 /// for purge/restore, but the fallback root must not persist between
 /// operations on partial failure (Law 9; the native cleaner deletes
 /// it only on full success).
@@ -2200,7 +2230,7 @@ fn clean_traced_checked(mut s: AppState) -> i32 needs { WinNativeSys, WinRegSys 
 
 const CLEAN_NONE: i32 = -2000i32
 
-/// Serialize checked depth findings as "KIND\tPATH\tDETAIL\n" for bleed_clean_findings.
+/// Serialize checked depth findings as "KIND\tPATH\tDETAIL\n" for bleek_clean_findings.
 /// Self-artifact paths are never sent.
 pub fn depth_clean_report(s: AppState) -> str {
     let out = ""
@@ -2226,8 +2256,8 @@ pub fn depth_clean_report(s: AppState) -> str {
     out
 }
 
-/// Clean BOTH checked visible traced rows (bleed_clean_trace) and checked depth
-/// findings (bleed_clean_findings). Returns (trace_rc, depth_rc); CLEAN_NONE means
+/// Clean BOTH checked visible traced rows (bleek_clean_trace) and checked depth
+/// findings (bleek_clean_findings). Returns (trace_rc, depth_rc); CLEAN_NONE means
 /// that side had nothing checked. Counters move only on real success.
 fn clean_checked_core(mut s: AppState) -> (i32, i32) needs { WinNativeSys, WinRegSys } {
     let trace_sub = trace_checked_subreport(s.trace_lines, s.trace_checked)
@@ -2282,6 +2312,22 @@ fn clean_checked_note(s: AppState, trace_rc: i32, depth_rc: i32) -> str needs { 
         }
     }
     "${out}${step3_remaining_note(s)}"
+}
+
+/// Two-click delete confirmation shared by CleanTrace and OwnedClean.
+/// Returns true only on the second click; every selection mutator disarms.
+/// No apply=1 native clean is reachable until this returns true.
+pub fn review_delete_step(mut s: AppState, subject: str) -> bool {
+    if s.depth_step != 3u8 || !s.removal_done { return false }
+    if !s.owned_confirm {
+        s.owned_confirm = true
+        let for_part = if subject.len() == 0u64 { "" } else { " for ${subject}" }
+        let tail = if subject.len() == 0u64 { "delete." } else { "confirm." }
+        s.depth_note = "Delete ${fmt_int(step3_selected_count(s))} selected item(s)${for_part}? Click Confirm delete selected again to ${tail}"
+        return false
+    }
+    s.owned_confirm = false
+    true
 }
 
 /// Clicking Delete selected paints the busy frame first and defers the blocking
@@ -2369,7 +2415,7 @@ fn close_depth_now(mut s: AppState, mut cmds: ui.Cmds<UiMsg>) needs { WinNativeS
     // DestroyWindow with no SW_HIDE step, leaving a grey frame ~1s.
     let _ = hide_window(s.depth_hwnd)
     let _ = WinNativeSys.uninstall_cancel()
-    // Law 9: stop bleed's own depth-scan child, then delete its temp
+    // Law 9: stop bleek's own depth-scan child, then delete its temp
     // req/out files so neither survives the closed operation.
     let _ = WinNativeSys.dscan_cancel()
     dscan_cleanup_files()
@@ -2591,12 +2637,16 @@ pub fn end_finalize_busy(mut s: AppState) needs { WinNativeSys } {
     s.finalize_depth_rc = CLEAN_NONE
 }
 
-/// End of removal in the same window: scan leftovers, then clean checked traced
-/// items automatically in both modes (normal respects the vendor uninstaller
-/// first, force yanks and purges), chunked 16 items per tick like the step-3
-/// clean so progress counts update and BatchCancel can stop between chunks.
-/// Lands on the findings tree only if something visible remains; otherwise
-/// on the summary.
+/// True when the optional post-removal auto depth scan should run.
+/// The owner can turn it off via the View menubar Auto scan toggle.
+pub fn should_auto_finalize_scan(s: AppState) -> bool {
+    s.auto_depth_scan && !skip_finalize_scan(s)
+}
+
+/// End of removal in the same window: optionally scan leftovers, then hand
+/// every finding to the Review leftovers tree. Deletion is NEVER automatic:
+/// the owner confirms Delete selected (N) with a second click before any
+/// clean_trace / clean_findings apply=1 call runs.
 fn finalize_removal(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
     let .Some(a) = s.depth_app else { return }
     if skip_finalize_scan(s) {
@@ -2604,114 +2654,47 @@ fn finalize_removal(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.St
         s.depth_note = "Nothing detected. Closing…"
         return
     }
+    if !should_auto_finalize_scan(s) {
+        finalize_manual_review(mut s)
+        return
+    }
     s.depth_note = "Removed. Scanning for leftovers…"
     if begin_depth_scan(mut s, DSCAN_CONT_FINALIZE) { return }
     finalize_start_after_scan(mut s)
 }
 
-fn finalize_start_after_scan(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
-    let .Some(a) = s.depth_app else { return }
-    s.finalize_trace_chunks = chunk_trace_report(trace_checked_subreport(s.trace_lines, s.trace_checked), CLEAN_CHUNK)
-    s.finalize_depth_chunks = chunk_trace_report(depth_clean_report(s), CLEAN_CHUNK)
-    s.finalize_total = step3_selected_count(s)
-    s.finalize_done = 0u64
-    s.finalize_chunk_ix = 0u64
-    s.finalize_trace_rc = CLEAN_NONE
-    s.finalize_depth_rc = CLEAN_NONE
-    s.finalize_cancel = false
-    s.finalizing = true
-    s.force_busy = true
-    s.depth_note = if s.finalize_total == 0u64 { "Removed. Checking for leftovers…" } else { "Cleaning leftovers… 0/${s.finalize_total}" }
-}
-
-/// One chunk of the automatic leftover clean per tick (CLEAN_CHUNK lines).
-fn finalize_tick(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
-    if !s.finalizing { return }
-    if s.finalize_cancel {
-        let done = s.finalize_done
-        let total = s.finalize_total
-        purge_chunk_tags(mut s)
-        end_finalize_busy(mut s)
-        s.depth_step = 3u8
-        s.depth_note = "Leftover cleanup cancelled after ${done} of ${total} items. ${step3_remaining_note(s)}"
-        return
-    }
-    if s.depth_scanning || s.purge_pending { return }
-    let total_chunks = s.finalize_trace_chunks.len() + s.finalize_depth_chunks.len()
-    if s.finalize_chunk_ix < total_chunks {
-        let tag = clean_tag_for_chunk(s, s.finalize_chunk_ix, total_chunks > 1u64)
-        record_chunk_tag(mut s, tag.clone())
-        if s.finalize_chunk_ix < s.finalize_trace_chunks.len() {
-            let chunk = s.finalize_trace_chunks[s.finalize_chunk_ix].clone()
-            let lines: u64 = 0
-            for line in chunk.split("\n") { if line.trim().len() > 0u64 { lines = lines + 1u64 } }
-            s.finalize_done = s.finalize_done + lines
-            if tag.len() > 0u64 {
-                let rc = WinNativeSys.clean_trace(wide(chunk), wide(tag), 1)
-                if rc > 0i32 {
-                    s.trace_cleaned = s.trace_cleaned + rc.to_u64()
-                    s.finalize_trace_rc = if s.finalize_trace_rc == CLEAN_NONE { rc } else { s.finalize_trace_rc + rc }
-                } else if rc == 0i32 && s.finalize_trace_rc == CLEAN_NONE { s.finalize_trace_rc = 0 }
-                else if rc < 0i32 && s.finalize_trace_rc == CLEAN_NONE { s.finalize_trace_rc = rc }
-            }
-        } else {
-            let dix = s.finalize_chunk_ix - s.finalize_trace_chunks.len()
-            let chunk = s.finalize_depth_chunks[dix].clone()
-            let lines: u64 = 0
-            for line in chunk.split("\n") { if line.trim().len() > 0u64 { lines = lines + 1u64 } }
-            s.finalize_done = s.finalize_done + lines
-            if tag.len() > 0u64 {
-                let rc = WinNativeSys.clean_findings(wide(chunk), wide(tag), 1)
-                if rc > 0i32 {
-                    s.finalize_depth_rc = if s.finalize_depth_rc == CLEAN_NONE { rc } else { s.finalize_depth_rc + rc }
-                } else if rc == 0i32 && s.finalize_depth_rc == CLEAN_NONE { s.finalize_depth_rc = 0 }
-                else if rc < 0i32 && s.finalize_depth_rc == CLEAN_NONE { s.finalize_depth_rc = rc }
-            }
-        }
-        s.finalize_chunk_ix = s.finalize_chunk_ix + 1u64
-        s.depth_note = "Cleaning leftovers… ${s.finalize_done}/${s.finalize_total}"
-        return
-    }
-    finish_finalize(mut s)
-}
-
-fn finish_finalize(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
-    let .Some(a) = s.depth_app else { end_finalize_busy(mut s); return }
-    if (s.finalize_trace_rc > 0i32 || s.finalize_depth_rc > 0i32) && begin_depth_scan(mut s, DSCAN_CONT_FINISH_PRIMARY) { return }
-    finish_finalize_after_primary_scan(mut s)
-}
-
-fn finish_finalize_after_primary_scan(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
-    let .Some(a) = s.depth_app else { end_finalize_busy(mut s); return }
-    let trace_rc = s.finalize_trace_rc
-    let depth_rc = s.finalize_depth_rc
-    // Delta wording (Law 3): items that vanish between the pre-clean
-    // snapshot and now without being cleaned by us must be explained
-    // with before -> after numbers, never dropped silently.
-    let prev_total = trace_visible_count(s.trace_lines) + s.depth_findings.len()
-    prune_stale_trace_files(mut s)
-    let now_total = trace_visible_count(s.trace_lines) + s.depth_findings.len()
-    let cleaned_n = (if trace_rc > 0i32 { trace_rc.to_u64() } else { 0u64 }) + (if depth_rc > 0i32 { depth_rc.to_u64() } else { 0u64 })
-    let vanished = if prev_total > now_total { prev_total - now_total } else { 0u64 }
-    let unexplained = if vanished > cleaned_n { vanished - cleaned_n } else { 0u64 }
-    let delta_note = if unexplained > 0u64 { " ${fmt_int(unexplained)} previously detected item(s) no longer appear after cleanup (was ${fmt_int(prev_total)}, now ${fmt_int(now_total)})." } else { "" }
-    if advance_if_clear(mut s) {
-        s.autoclose_pending = true
-        if trace_rc == CLEAN_NONE && depth_rc == CLEAN_NONE {
-            s.depth_note = "${a.name} removed. No leftover items found.${delta_note}"
-        } else {
-            s.depth_note = "${a.name} removed. ${clean_checked_note(s, trace_rc, depth_rc)}${delta_note}"
-        }
-    } else {
-        s.depth_step = 3u8
-        s.depth_note = if trace_rc == CLEAN_NONE && depth_rc == CLEAN_NONE {
-            "${step3_remaining_note(s)}${delta_note}"
-        } else {
-            "${clean_checked_note(s, trace_rc, depth_rc)}${delta_note}"
-        }
-    }
-    purge_chunk_tags(mut s)
+/// Auto scan is disabled: skip begin_depth_scan entirely and show only the
+/// pre-captured traced leftovers for review. Zero leftovers auto-close.
+fn finalize_manual_review(mut s: AppState) needs { WinNativeSys } {
     end_finalize_busy(mut s)
+    s.owned_confirm = false
+    if step3_clear(s) {
+        s.autoclose_pending = true
+        s.depth_step = 4u8
+        s.depth_note = "Nothing detected. Closing…"
+        return
+    }
+    s.depth_scanned = true
+    s.depth_step = 3u8
+    s.depth_note = "Removed. Auto leftover scan is off. ${step3_remaining_note(s)} Review and confirm Delete selected to clean."
+}
+
+/// Auto scan completed: transition to the existing Review leftovers state
+/// with the owner's default selection policy, never to an apply=1 clean.
+/// Zero findings preserve the "nothing detected -> auto-close" behavior.
+fn finalize_start_after_scan(mut s: AppState) needs { WinNativeSys } {
+    let .Some(a) = s.depth_app else { end_finalize_busy(mut s); return }
+    end_finalize_busy(mut s)
+    s.owned_confirm = false
+    if step3_clear(s) {
+        s.autoclose_pending = true
+        s.depth_step = 4u8
+        s.depth_note = "${a.name} removed. No leftover items found."
+        return
+    }
+    s.depth_scanned = true
+    s.depth_step = 3u8
+    s.depth_note = "${a.name} removed. ${step3_remaining_note(s)} Possible matches are marked - uncheck anything to keep, then confirm Delete selected."
 }
 
 fn owned_clean_after_scan(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
@@ -2729,7 +2712,7 @@ fn owned_clean_after_scan(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.
     } else {
         s.depth_note = step3_remaining_note(s)
     }
-    // Law 9: the bleed-clean fallback root (written by the synchronous
+    // Law 9: the bleek-clean fallback root (written by the synchronous
     // clean above) must not persist after harvest on partial failure.
     // A GUID quarantine base keeps its root for purge/restore.
     if cleanup_recovery_tag(s) == CLEAN_FALLBACK_TAG {
@@ -2763,7 +2746,6 @@ fn depth_scan_continue(mut s: AppState, cont: u8) needs { std.sys.Fs, std.sys.En
     if cont == DSCAN_CONT_CLEAN { if s.cleaning { finish_clean_chunks_after_scan(mut s) } }
     else if cont == DSCAN_CONT_CLEAN_CANCELLED { if s.cleaning { finish_clean_cancelled_after_scan(mut s) } }
     else if cont == DSCAN_CONT_FINALIZE { finalize_start_after_scan(mut s) }
-    else if cont == DSCAN_CONT_FINISH_PRIMARY { if s.finalizing { finish_finalize_after_primary_scan(mut s) } }
     else if cont == DSCAN_CONT_OWNED { owned_clean_after_scan(mut s) }
     else if cont == DSCAN_CONT_DEPTH_DO { depth_do_scan_after_scan(mut s) }
     else if cont == DSCAN_CONT_RECYCLE { recycle_after_scan(mut s) }
@@ -2789,7 +2771,7 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
     if s.depth_step != 1u8 || s.handed_off { return }
     s.launch_pending = false
     if s.force_result == -25 && s.depth_hwnd == 0u64 {
-        s.depth_hwnd = find_ui_window("Bleed · ${depth_app_name(s)}")
+        s.depth_hwnd = find_ui_window("${DISPLAY} · ${depth_app_name(s)}")
     }
     // The close-app flow is force-only: a running app must never divert or
     // delay a standard uninstall — the vendor uninstaller owns its app.
@@ -2804,11 +2786,11 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
     let pkg = store_pkg(a)
     if pkg.len() > 0u64 {
         if a.store_machine_only {
-            s.depth_note = "Provisioned for all users but not installed for this user. Bleed cannot remove it for the current user."
+            s.depth_note = "Provisioned for all users but not installed for this user. ${DISPLAY} cannot remove it for the current user."
             return
         }
         // Store removal polls WinRT for up to ~120s on the native
-        // worker (bleed_store_remove_start, store.c); CheckRemoval
+        // worker (bleek_store_remove_start, store.c); CheckRemoval
         // polls its status every 600ms. Never run it on this thread.
         s.depth_note = "Removing Store package…"
         let started = WinNativeSys.store_remove_start(wide(pkg))
@@ -2835,7 +2817,7 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
         cmds.send(UiMsg.CheckRemoval)
         return
     }
-    // Standard path runs no bleed-side blockers before the vendor launch:
+    // Standard path runs no bleek-side blockers before the vendor launch:
     // enumerating windows/processes/services/tasks, WM_CLOSE signaling and
     // service stops on the UI thread froze the window before the official
     // uninstaller appeared. The vendor owns its processes/services during
@@ -2845,8 +2827,8 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
         capture_trace(mut s)
         // Force quarantine (service stops + folder move + registration
         // delete) runs on a native worker thread (cleanup.c
-        // bleed_force_start, store.c pattern); ForceRun polls
-        // bleed_force_status and applies the result through
+        // bleek_force_start, store.c pattern); ForceRun polls
+        // bleek_force_status and applies the result through
         // apply_force_result_polled. The native call itself is
         // uninterruptible until it returns: cancel only clears the
         // poll, and the worker may still finish the removal.
@@ -2888,7 +2870,7 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
         // Launch on the native worker: vendor spawn first (the restore
         // point runs on the worker AFTER a successful launch, never
         // gating it). ForceRun polls and applies the result.
-        let restore_desc = if s.restore_point { "Bleed - ${a.name}" } else { "" }
+        let restore_desc = if s.restore_point { "${DISPLAY} - ${a.name}" } else { "" }
         let mode = if admin { 2 } else { 1 }
         let started = WinNativeSys.uninstall_start(s.depth_hwnd, wide(a.source), wide(a.name), wide(a.uninstall_string), mode, wide(restore_desc))
         if started == -999 {
@@ -2909,7 +2891,7 @@ fn start_removal_now(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) nee
         // failure only, never the normal path). Launch first, then the
         // optional restore point to mirror the worker ordering.
         let result = WinNativeSys.uninstall(s.depth_hwnd, wide(a.source), wide(a.name), wide(a.uninstall_string), mode)
-        if result == 1 && s.restore_point { let _ = WinNativeSys.restore_point(wide("Bleed - ${a.name}")) }
+        if result == 1 && s.restore_point { let _ = WinNativeSys.restore_point(wide("${DISPLAY} - ${a.name}")) }
         apply_force_result(mut s, result, mut cmds)
         return
     }
@@ -2940,7 +2922,7 @@ fn apply_force_result(mut s: AppState, result: i32, mut cmds: ui.Cmds<UiMsg>) {
     if result == -25 { s.force_result = -25; s.depth_note = force_hint(result); return }
     if result == -1 { s.depth_note = "Uninstall cancelled."; return }
     if result == -2 { s.depth_note = "Windows could not start the uninstaller as a standard user."; return }
-    if result == -4 { s.depth_note = "The vendor requires elevation. Bleed cannot elevate this command safely."; return }
+    if result == -4 { s.depth_note = "The vendor requires elevation. ${DISPLAY} cannot elevate this command safely."; return }
     if result == -3 { s.depth_note = "Folder sent to the Recycle Bin but the entry remains. Restore the folder from the Recycle Bin, then retry force removal."; return }
     if result == -30 { s.depth_note = "Restore point could not be created. Force removal stopped before deleting anything."; return }
     if result < 0 {
@@ -2991,7 +2973,7 @@ fn apply_force_result_polled(mut s: AppState, result: i32, mut cmds: ui.Cmds<UiM
 
 /// Force quarantine and the standard launch run on native worker
 /// threads: paint the busy frame first, spawn on ForceRun next tick,
-/// poll to completion. Standard launches poll bleed_uninstall_status;
+/// poll to completion. Standard launches poll bleek_uninstall_status;
 /// the vendor process itself is then monitored via CheckRemoval.
 fn start_removal(mut s: AppState, admin: bool, mut cmds: ui.Cmds<UiMsg>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinRegSys, WinNativeSys } {
     if s.force_busy { return }
@@ -3148,7 +3130,7 @@ pub fn batch_store_force_stage(force: bool, store_gone: bool) -> bool {
 
 fn batch_chunk_tag(eff: str, chunk_ix: u64, multi: bool) -> str needs { WinNativeSys } {
     if !multi { return eff.clone() }
-    if eff == CLEAN_FALLBACK_TAG { return "bleed-clean-c${chunk_ix}" }
+    if eff == CLEAN_FALLBACK_TAG { return "bleek-clean-c${chunk_ix}" }
     let buf: Vec<u16> = []
     let i: u64 = 0
     while i < 40u64 { buf.push(0u16); i = i + 1 }
@@ -3157,7 +3139,7 @@ fn batch_chunk_tag(eff: str, chunk_ix: u64, multi: bool) -> str needs { WinNativ
         let g = utf16_to_str(buf.view_of())
         if g.len() == 38u64 { return g }
     }
-    "bleed-clean-c${chunk_ix}"
+    "bleek-clean-c${chunk_ix}"
 }
 
 fn batch_begin_trace_stage(mut s: AppState, current: AppEntry) needs { WinRegSys } {
@@ -3404,7 +3386,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 if s.batch_store_running {
                     // Async batch Store removal (native worker): poll
                     // status only, never block the UI thread on the
-                    // ~120s WinRT poll inside bleed_store_remove.
+                    // ~120s WinRT poll inside bleek_store_remove.
                     let rc = WinNativeSys.store_remove_status()
                     if rc == 3 {
                         s.status = "Batch ${s.batch_index + 1u64}/${s.batch_queue.len()} · removing Store package…"
@@ -3732,7 +3714,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         UiMsg.Menu { menu } => {
             let mask = menu_state(s)
             if s.main_hwnd == 0u64 || WinNativeSys.is_window(s.main_hwnd) == 0 {
-                let h = find_ui_window("BLEED $VERSION")
+                let h = find_ui_window("${DISPLAY} $VERSION")
                 if h != 0u64 && WinNativeSys.is_window(h) != 0 { s.main_hwnd = h }
                 else {
                     let a = active_window()
@@ -3758,10 +3740,10 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             else if id == 10u8 { cmds.send(UiMsg.Sort { col: 3u8 }) }
             else if id == 11u8 { cmds.send(UiMsg.Search { text: "" }) }
             else if id == 12u8 {
-                let _ = WinNativeSys.info(s.main_hwnd, wide("About Bleed"), wide("Bleed ${VERSION}  ·  Windows 10 and 11 x64\nA fast, portable Windows uninstaller written in Blood.\n\nCreated by:\tNathan (@nathwn12)\nGitHub:\thttps://github.com/nathwn12\nLicense:\tMIT License  ·  © 2026 nathwn12\n\nBlood:\t© 2026 Anomaly  ·  MIT License\nCinzel:\tSIL Open Font License 1.1"))
+                let _ = WinNativeSys.info(s.main_hwnd, wide("About ${DISPLAY}"), wide("${DISPLAY} ${VERSION}  ·  ${SUPPORT}\nA fast, portable Windows uninstaller written in Blood.\n\nCreated by:\t@${PUBLISHER}\nGitHub:\thttps://github.com/${PUBLISHER}\nLicense:\tMIT License  ·  © 2026 ${PUBLISHER}\n\nBlood:\t© 2026 Anomaly  ·  MIT License\nCinzel:\tSIL Open Font License 1.1"))
             }
             else if id == 13u8 {
-                let _ = WinNativeSys.info(s.main_hwnd, wide("How to uninstall"), wide("Uninstall:\tSelect a program, open Action and choose Uninstall. Follow the publisher’s instructions.\nLeftovers:\tReview all checked items, including possible matches. Clear anything you want to keep before choosing Delete selected.\nForce Removal:\tSelect one program, then Shift+Del or Action > Force removal opens the confirmation; Force remove now confirms, yanks the verified installation folder with no publisher uninstaller, then shows leftovers for review. With more than one program selected (Ctrl+click toggles, Shift+click selects a range), Force batch, Shift+Del, or Action > Force removal arms a confirmation naming the count; activating it again confirms, yanks each verified folder with no publisher uninstaller, then cleans checked traces in-run with no review step. Back up important data first.\nRecovery:\tCheck the Recycle Bin for files. Services and tasks cannot be restored from the bin."))
+                let _ = WinNativeSys.info(s.main_hwnd, wide("How to uninstall"), wide("Uninstall:\tSelect a program, open Action and choose Uninstall. Follow the publisher’s instructions.\nLeftovers:\tThe Auto scan toggle in the View bar turns the optional post-removal in-depth scan on or off (on by default). Scanning and deletion are separate: review checked items, clear anything you want to keep, then choose Delete selected and confirm again to delete.\nForce Removal:\tSelect one program, then Shift+Del or Action > Force removal opens the confirmation; Force remove now confirms, yanks the verified installation folder with no publisher uninstaller, then shows leftovers for review. With more than one program selected (Ctrl+click toggles, Shift+click selects a range), Force batch, Shift+Del, or Action > Force removal arms a confirmation naming the count; activating it again confirms, yanks each verified folder with no publisher uninstaller, then cleans checked traces in-run with no review step. Back up important data first.\nRecovery:\tCheck the Recycle Bin for files. Services and tasks cannot be restored from the bin."))
             }
             else if id == 20u8 && s.selected < s.apps.len() {
                 let _ = WinNativeSys.registry(s.main_hwnd, wide(s.apps[s.selected].source))
@@ -3907,7 +3889,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             let .Some(a) = s.depth_app else { return }
             s.native_ready = probe_native_ready(s, a)
             if s.native_ready == -7 {
-                s.depth_note = "Provisioned for all users but not installed for this user. Bleed cannot remove it for the current user."
+                s.depth_note = "Provisioned for all users but not installed for this user. ${DISPLAY} cannot remove it for the current user."
             } else if s.native_ready != 1 {
                 s.depth_note = "Uninstaller changed or no longer available. Refresh the list."
             } else if s.launch_failed {
@@ -3979,7 +3961,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 // keep waiting (fresh window) instead of dropping to step 1
                 // where a concurrent retry/force could race the vendor.
                 s.removal_polls = 0
-                s.depth_note = "Still waiting for the uninstaller. It may take a while; Bleed keeps monitoring it."
+                s.depth_note = "Still waiting for the uninstaller. It may take a while; ${DISPLAY} keeps monitoring it."
                 return
             }
             let .Some(a) = s.depth_app else { return }
@@ -3991,13 +3973,13 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 if rc <= 0 {
                     s.handed_off = false
                     s.depth_step = 1u8
-                    s.depth_note = if rc == -1 { "Uninstall cancelled. The program is still installed — bleed did not scan for leftovers." } else { "Windows Installer failed (code ${0 - rc}). The program may still be installed — bleed did not scan for leftovers." }
+                    s.depth_note = if rc == -1 { "Uninstall cancelled. The program is still installed — ${NAME} did not scan for leftovers." } else { "Windows Installer failed (code ${0 - rc}). The program may still be installed — ${NAME} did not scan for leftovers." }
                     return
                 }
             }
             let vendor = WinNativeSys.vendor_state(0)
             if vendor == 1 {
-                if s.depth_native { s.depth_note = "Vendor uninstaller is running — bleed waits. Leftover scan starts only after it exits." }
+                if s.depth_native { s.depth_note = "Vendor uninstaller is running — ${NAME} waits. Leftover scan starts only after it exits." }
                 return
             }
             let gone = WinNativeSys.removed(wide(a.source), wide(product_code(a))) == 1
@@ -4017,7 +3999,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 if WinNativeSys.restart_record(wide(a.source), wide(product_code(a))) != 1 {
                     s.status = "Restart required. Could not save the restart check."
                 }
-                s.depth_note = "Restart required. The uninstaller finished — restart Windows, then reopen bleed to scan for leftovers."
+                s.depth_note = "Restart required. The uninstaller finished — restart Windows, then reopen ${GUI_EXE} to scan for leftovers."
                 s.handed_off = false
                 return
             }
@@ -4040,7 +4022,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
                 if s.removal_polls < 300u64 { return }
                 s.handed_off = false
                 s.depth_step = 1u8
-                s.depth_note = "Uninstaller exited but the program is still registered (cancelled, failed, or partial). Bleed removed nothing — try Run as admin or Force removal."
+                s.depth_note = "Uninstaller exited but the program is still registered (cancelled, failed, or partial). ${DISPLAY} removed nothing — try Run as admin or Force removal."
             } else {
                 s.removal_stable = 0
             }
@@ -4079,13 +4061,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         UiMsg.CleanTrace => {
             // Real two-click confirm (owner decision): first click arms,
             // second click deletes. Every selection mutator disarms.
-            if s.depth_step != 3u8 || !s.removal_done { return }
-            if !s.owned_confirm {
-                s.owned_confirm = true
-                s.depth_note = "Delete ${fmt_int(step3_selected_count(s))} selected item(s)? Click Confirm delete selected again to delete."
-                return
-            }
-            s.owned_confirm = false
+            if !review_delete_step(mut s, "") { return }
             if begin_clean_busy(mut s) { s.clean_owned_pending = false }
         }
         UiMsg.CleanRun => {
@@ -4093,10 +4069,6 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             clean_run_tick(mut s)
         }
         UiMsg.ForceRun => {
-            if s.finalizing {
-                finalize_tick(mut s)
-                return
-            }
             if s.launch_running {
                 let rc = WinNativeSys.uninstall_status()
                 if rc == 3 { return }
@@ -4127,6 +4099,9 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         UiMsg.RestoreToggle => {
             s.restore_point = !s.restore_point
             let _ = WinNativeSys.pref(wide("RestorePoint"), if s.restore_point { 1 } else { 0 }, 0)
+        }
+        UiMsg.AutoDepthToggle => {
+            let _ = toggle_auto_depth_pref(mut s)
         }
         UiMsg.SelectTab { tab } => {
             s.store_tab = tab == 2u8
@@ -4205,13 +4180,8 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         }
         UiMsg.OwnedClean => {
             let .Some(a) = s.depth_app else { return }
-            if !s.removal_done || s.reboot_needed || s.depth_step != 3u8 { return }
-            if !s.owned_confirm {
-                s.owned_confirm = true
-                s.depth_note = "Delete ${fmt_int(step3_selected_count(s))} selected item(s) for ${a.name}? Click Confirm delete selected again to confirm."
-                return
-            }
-            s.owned_confirm = false
+            if s.reboot_needed { return }
+            if !review_delete_step(mut s, a.name.clone()) { return }
             if begin_clean_busy(mut s) { s.clean_owned_pending = true }
         }
         UiMsg.OwnedCleanRun => {
@@ -4247,7 +4217,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
             s.sched_delete_confirm = false
             let rc = WinNativeSys.schedule_delete(wide(resolved_install_dir(a.clone())), 1)
             if rc == 1 {
-                s.depth_note = "Deletion scheduled for the next reboot. Restart and reopen Bleed to verify."
+                s.depth_note = "Deletion scheduled for the next reboot. Restart and reopen ${DISPLAY} to verify."
             } else if rc == 0 {
                 s.depth_note = "Schedule refused. The install folder is not verified as owned."
             } else if rc == -13 {
@@ -4317,7 +4287,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         }
         UiMsg.ChromeInit => {
             if !s.chrome_applied {
-                let h = find_ui_window("BLEED $VERSION")
+                let h = find_ui_window("${DISPLAY} $VERSION")
                 if h != 0u64 {
                     let ok = apply_full_window_chrome(h, asset_path(false), true)
                     note_main_chrome(mut s, h, ok)
@@ -4327,7 +4297,7 @@ pub fn handle_msg(mut s: AppState, move msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) ne
         }
         UiMsg.DepthChromeInit => {
             if s.depth_open {
-                let title = "Bleed · ${depth_app_name(s)}"
+                let title = "${DISPLAY} · ${depth_app_name(s)}"
                 let h = find_ui_window(title)
                 if h != 0u64 {
                     let ok = apply_full_window_chrome(h, asset_path(false), false)
@@ -4395,7 +4365,7 @@ fn export_report(s: AppState) -> str needs { std.sys.Fs, WinNativeSys } {
         mode: ScanMode.UltraFast, apps: s.apps.clone(), findings: inventory_findings(s),
         elapsed_ms: s.inventory_ms, surfaces: s.apps.len(), errors: [],
     }
-    save_json(s.main_hwnd, "bleed-inventory.json", render_json(report))
+    save_json(s.main_hwnd, "bleek-inventory.json", render_json(report))
 }
 
 fn selected_findings(s: AppState) -> Vec<Finding> {
@@ -4416,7 +4386,7 @@ fn export_selection(s: AppState) -> str needs { std.sys.Fs, WinNativeSys } {
         mode: depth_tier(s.depth_mode), apps: [app.clone()], findings,
         elapsed_ms: s.depth_ms, surfaces: s.depth_surfaces, errors: s.depth_errors.clone(),
     }
-    save_json(s.depth_hwnd, "bleed-findings.json", render_json(report))
+    save_json(s.depth_hwnd, "bleek-findings.json", render_json(report))
 }
 
 test "icon budget stops only after progress past budget" {
@@ -4467,9 +4437,9 @@ test "folder size batch respects chunk cap and refuses protected roots" {
     provide { std.sys.SystemEnv, std.sys.Clock.Live, WinNativeSys } {
         let s = empty_state()
         s.apps = [
-            size_test_app("MissA", "C:\\Program Files\\BleedMissingA", 0u64),
-            size_test_app("MissB", "C:\\Program Files\\BleedMissingB", 0u64),
-            size_test_app("MissC", "C:\\Program Files\\BleedMissingC", 0u64),
+            size_test_app("MissA", "C:\\Program Files\\BleekMissingA", 0u64),
+            size_test_app("MissB", "C:\\Program Files\\BleekMissingB", 0u64),
+            size_test_app("MissC", "C:\\Program Files\\BleekMissingC", 0u64),
             size_test_app("Prot", "C:\\Windows\\System32", 0u64),
         ]
         size_reset(mut s)
@@ -4498,7 +4468,7 @@ test "folder size batch sums a temp tree exactly and measures empty as known zer
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, WinNativeSys } {
         let pid = WinNativeSys.process_id()
         let tmp = "${std.sys.Env.var("LOCALAPPDATA") ?? "C:\\Windows\\Temp"}\\Temp"
-        let root = "$tmp\\bleed-size-test-$pid"
+        let root = "$tmp\\bleek-size-test-$pid"
         let setup = try {
             std.sys.Fs.make_dir_all("$root\\AppA\\sub")?
             std.sys.Fs.make_dir_all("$root\\Empty")?
@@ -4545,7 +4515,7 @@ test "folder size batch retries a failed measure on a later sweep" {
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, WinNativeSys } {
         let pid = WinNativeSys.process_id()
         let tmp = "${std.sys.Env.var("LOCALAPPDATA") ?? "C:\\Windows\\Temp"}\\Temp"
-        let root = "$tmp\\bleed-size-retry-test-$pid"
+        let root = "$tmp\\bleek-size-retry-test-$pid"
         let setup = try {
             std.sys.Fs.make_dir_all("$root\\Steady")?
             std.sys.write_text("$root\\Steady\\s.bin", size_test_text(500u64))?
@@ -4771,15 +4741,15 @@ priv fn trace_preselect_state(lines: Vec<str>) -> AppState {
     s
 }
 
-test "set_trace_from_report drops Bleed self artifacts unless app is Bleed" {
-    let report = "2\t2\tHKCU\\SOFTWARE\\Bleed\\Recovery\\bleed-clean\\Trace\tmanifest\n2\t2\tHKCU\\Software\\Vendor\\App\tvalue\n"
+test "set_trace_from_report drops Bleek self artifacts unless app is Bleek" {
+    let report = "2\t2\tHKCU\\${REG_KEY}\\Recovery\\bleek-clean\\Trace\tmanifest\n2\t2\tHKCU\\Software\\Vendor\\App\tvalue\n"
     let s = empty_state()
     set_trace_from_report(mut s, report)
     assert s.trace_lines.len() == 1u64
     assert s.trace_lines[0] == "2\t2\tHKCU\\Software\\Vendor\\App\tvalue"
-    assert !s.trace_report.contains("Bleed")
+    assert !s.trace_report.contains(DISPLAY)
     s.depth_app = Option.Some(AppEntry {
-        name: "Bleed",
+        name: DISPLAY,
         publisher: "Nathan",
         version: "1.0",
         install_location: "",
@@ -4787,7 +4757,7 @@ test "set_trace_from_report drops Bleed self artifacts unless app is Bleed" {
         uninstall_string: "",
         quiet_uninstall: "",
         msi: false,
-        source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\bleed-test",
+        source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\bleek-test",
         size_bytes: 0,
         install_date: "",
     })
@@ -4915,7 +4885,7 @@ test "Step 3 screenshot case 68 traced and 0 depth yields unified count 68" {
 
 test "trace and depth kind cascades keep self artifacts concealed and uncleaned" {
     let lines = trace_sample_lines()
-    let self_line = "2\t2\tHKCU/Software/Bleed/Recovery/{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tkey"
+    let self_line = "2\t2\tHKCU/${REG_KEY}/Recovery/{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tkey"
     let all: Vec<str> = []
     for l in lines { all.push(l.clone()) }
     all.push(self_line)
@@ -4983,14 +4953,14 @@ test "Step 3 select all applies to visible trace rows and depth findings togethe
     let lines = trace_sample_lines()
     let all: Vec<str> = []
     for l in lines { all.push(l.clone()) }
-    all.push("2\t2\tHKCU/Software/Bleed/Recovery/{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tkey")
+    all.push("2\t2\tHKCU/${REG_KEY}/Recovery/{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tkey")
     let s = trace_preselect_state(all)
     s.depth_findings = [
         tree_sample_finding(FindingKind.Registry, trace_line_path(lines[1])),
         tree_sample_finding(FindingKind.File, "C:/Vendor/extra.dat"),
     ]
     s.depth_checked = [false, false]
-    // The Bleed self line never enters state (dropped at capture).
+    // The Bleek self line never enters state (dropped at capture).
     assert s.trace_lines.len() == 7u64
     step3_select_all(mut s, true)
     assert s.trace_checked[0] && s.trace_checked[6]
@@ -5032,7 +5002,7 @@ test "Step 3 folder id toggle cascades to child files by parent_dir" {
         "6\t1\tC:/Program Files/TablePlus/cfg.ini\tfile",
         "6\t1\tC:/Program Files/TablePlus/logs/app.log\tfile",
         "6\t1\tC:/Vendor/other.dat\tfile",
-        "6\t1\tC:/Program Files/TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}/x.dat\tfile",
+        "6\t1\tC:/Program Files/TablePlus.bleek-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}/x.dat\tfile",
     ]
     set_trace_from_report(mut s, std.text.join(lines, "\n"))
     s.depth_findings = [
@@ -5041,7 +5011,7 @@ test "Step 3 folder id toggle cascades to child files by parent_dir" {
     ]
     s.depth_checked = [true, true]
     assert step3_node_id_trace(lines[0]) == folder
-    // The .bleed-{GUID} quarantine file line is dropped at capture (self artifact).
+    // The .bleek-{GUID} quarantine file line is dropped at capture (self artifact).
     assert s.trace_lines.len() == 4u64
     step3_set_id_checked(mut s, folder, false)
     assert !s.trace_checked[0] && !s.trace_checked[1]
@@ -5060,7 +5030,7 @@ test "depth clean report serializes checked findings only and skips self artifac
         tree_sample_finding(FindingKind.File, "C:/a.dat"),
         tree_sample_finding(FindingKind.InstallDir, "C:/Dir"),
         tree_sample_finding(FindingKind.App, "HKLM/Software/Microsoft/Windows/CurrentVersion/Uninstall/Foo"),
-        tree_sample_finding(FindingKind.Registry, "HKCU/Software/Bleed/Recovery/{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}"),
+        tree_sample_finding(FindingKind.Registry, "HKCU/${REG_KEY}/Recovery/{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}"),
         tree_sample_finding(FindingKind.Shortcut, "C:/a.lnk"),
     ]
     s.depth_findings[0].evidence = "ev\tx"
@@ -5070,7 +5040,7 @@ test "depth clean report serializes checked findings only and skips self artifac
     s.depth_checked = [true, true, true, true, true, false]
     let report = depth_clean_report(s)
     assert report == "2\tHKLM/Software/Vendor/App\tev x\n6\tC:/a.dat\tline break\n5\tC:/Dir\tdir\n2\tHKLM/Software/Microsoft/Windows/CurrentVersion/Uninstall/Foo\tarp\n"
-    assert !report.contains("Bleed")
+    assert !report.contains(DISPLAY)
     assert !report.contains("a.lnk")
     s.depth_checked = [false, false, false, false, false, false]
     assert depth_clean_report(s) == ""
@@ -5111,21 +5081,21 @@ test "Step 3 auto-advances to summary only when nothing remains and no purge pen
     assert f.depth_step == 3u8
 }
 
-test "bleed-clean base tag is recorded for operation-end purge, GUID base is not" {
+test "bleek-clean base tag is recorded for operation-end purge, GUID base is not" {
     // Law 9: the fallback base root must be deleted at operation end
     // even on partial failure; a quarantine GUID base must survive.
     provide { WinRegSys } {
         let s = empty_state()
-        record_chunk_tag(mut s, "bleed-clean")
-        assert s.clean_chunk_tags == ["bleed-clean"]
-        record_chunk_tag(mut s, "bleed-clean")
+        record_chunk_tag(mut s, "bleek-clean")
+        assert s.clean_chunk_tags == ["bleek-clean"]
+        record_chunk_tag(mut s, "bleek-clean")
         assert s.clean_chunk_tags.len() == 1u64
         let g = empty_state()
         g.purge_tag = "{12345678-1234-1234-1234-1234567890AB}"
         record_chunk_tag(mut g, "{12345678-1234-1234-1234-1234567890AB}")
         assert g.clean_chunk_tags.len() == 0u64
-        record_chunk_tag(mut g, "bleed-clean-c0")
-        assert g.clean_chunk_tags == ["bleed-clean-c0"]
+        record_chunk_tag(mut g, "bleek-clean-c0")
+        assert g.clean_chunk_tags == ["bleek-clean-c0"]
     }
 }
 
@@ -5162,6 +5132,140 @@ test "Force with empty pre-capture skips the finalize scan" {
     assert !skip_finalize_scan(s)
 }
 
+priv fn finalize_sample_state(auto_scan: bool) -> AppState {
+    let s = trace_preselect_state(trace_sample_lines())
+    s.depth_app = Option.Some(AppEntry {
+        name: "Vendor App", publisher: "Vendor", version: "1.0",
+        install_location: "C:\\Program Files\\Vendor App",
+        display_icon: "", uninstall_string: "", quiet_uninstall: "",
+        msi: false, source: "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Vendor",
+        size_bytes: 0, install_date: "",
+    })
+    s.depth_native = true
+    s.depth_open = true
+    s.removal_done = true
+    s.depth_step = 2u8
+    s.auto_depth_scan = auto_scan
+    s
+}
+
+test "auto scan preference defaults on and toggles through the persisted pref" {
+    assert pref_auto_depth_scan(-1)
+    assert pref_auto_depth_scan(1)
+    assert !pref_auto_depth_scan(0)
+    let s = empty_state()
+    assert s.auto_depth_scan
+    assert auto_scan_toggle_label(s) == "Auto scan: on"
+    provide { std.sys.Host, WinNativeSys } {
+        let _ = toggle_auto_depth_pref(mut s)
+        assert !s.auto_depth_scan
+        assert auto_scan_toggle_label(s) == "Auto scan: off"
+        assert s.status.contains("off")
+        let _ = toggle_auto_depth_pref(mut s)
+        assert s.auto_depth_scan
+        assert auto_scan_toggle_label(s) == "Auto scan: on"
+        assert s.status.contains("on")
+    }
+}
+
+test "auto-finalize with leftovers parks at Review and never deletes without confirmation" {
+    provide { std.sys.Host, WinRegSys, WinNativeSys } {
+        let s = finalize_sample_state(true)
+        assert should_auto_finalize_scan(s)
+        finalize_removal(mut s)
+        // The optional deep scan is in flight (or done); no apply=1 clean is scheduled.
+        assert s.depth_scanning || s.depth_scanned
+        if s.depth_scanning {
+            assert s.depth_scan_conts.contains(DSCAN_CONT_FINALIZE)
+            s.depth_scanning = false
+            depth_scan_continue(mut s, DSCAN_CONT_FINALIZE)
+        }
+        assert s.depth_scanned
+        assert !s.finalizing && !s.cleaning && !s.force_busy
+        assert s.finalize_trace_chunks.len() == 0u64 && s.finalize_depth_chunks.len() == 0u64
+        assert s.depth_step == 3u8 && !s.autoclose_pending
+        assert !s.owned_confirm && s.clean_trace_chunks.len() == 0u64
+        assert step3_selected_count(s) > 0u64
+        assert s.depth_note.contains("Delete selected")
+        // First click arms confirmation only.
+        assert !review_delete_step(mut s, "")
+        assert s.owned_confirm && !s.cleaning && s.clean_trace_chunks.len() == 0u64
+        assert s.depth_note.contains("Confirm delete selected")
+        // Every selection mutator disarms.
+        step3_select_all(mut s, true)
+        assert !s.owned_confirm
+        assert !review_delete_step(mut s, "")
+        assert review_delete_step(mut s, "")
+        assert !s.owned_confirm
+        assert begin_clean_busy(mut s)
+        assert s.cleaning
+        assert s.clean_trace_chunks.len() == 1u64
+        assert !begin_clean_busy(mut s)
+    }
+}
+
+test "auto scan off skips the deep scan and still requires confirmation" {
+    provide { std.sys.Host, WinRegSys, WinNativeSys } {
+        let s = finalize_sample_state(false)
+        assert !should_auto_finalize_scan(s)
+        finalize_removal(mut s)
+        assert !s.depth_scanning && s.depth_scan_conts.len() == 0u64
+        assert s.depth_findings.len() == 0u64
+        assert !s.finalizing && !s.cleaning && !s.force_busy
+        assert s.depth_step == 3u8 && !s.autoclose_pending
+        assert step3_selected_count(s) == 7u64
+        assert s.depth_note.contains("Auto leftover scan is off")
+        assert !review_delete_step(mut s, "")
+        assert s.owned_confirm && !s.cleaning
+        assert review_delete_step(mut s, "")
+        assert begin_clean_busy(mut s)
+        assert s.cleaning && s.clean_trace_chunks.len() == 1u64
+        // Empty footprint still auto-closes with nothing detected.
+        let empty = finalize_sample_state(false)
+        empty.trace_lines = []
+        empty.trace_checked = []
+        finalize_removal(mut empty)
+        assert empty.autoclose_pending && empty.depth_step == 4u8
+        assert swept_autoclose(empty)
+    }
+}
+
+test "explicit confirmation deletes only checked leftovers" {
+    provide { std.sys.Host, WinRegSys, WinNativeSys } {
+        let s = finalize_sample_state(false)
+        finalize_removal(mut s)
+        s.trace_checked[0] = false
+        s.trace_checked[3] = false
+        assert step3_selected_count(s) == 5u64
+        assert !review_delete_step(mut s, "")
+        assert !s.cleaning
+        assert review_delete_step(mut s, "")
+        assert begin_clean_busy(mut s)
+        assert s.clean_total == 5u64
+        let report = std.text.join(s.clean_trace_chunks, "\n")
+        assert !report.contains("App.lnk") && !report.contains("Vendor Task")
+        assert report.contains("HKCU\\Software\\Vendor\\App")
+        let (trc, drc) = clean_checked_core(mut s)
+        assert trc != CLEAN_NONE
+        assert drc == CLEAN_NONE
+    }
+}
+
+test "forced batch removal still arms and confirms independently of auto scan preference" {
+    let off = finalize_sample_state(false)
+    off.batch_selected = [0u64, 1u64]
+    assert multi_force_batch(off, true)
+    assert !batch_force_arm(mut off, true)
+    assert off.batch_confirm && off.batch_confirm_n == 2u64
+    assert batch_force_arm(mut off, true)
+    assert !off.batch_confirm
+    assert batch_trace_verdict_ok(0u64, 1, false, 5)
+    let on = finalize_sample_state(true)
+    on.batch_selected = [0u64, 1u64]
+    assert multi_force_batch(on, true)
+    assert !batch_force_arm(mut on, true) && batch_force_arm(mut on, true)
+}
+
 test "Rescan note explains before and after counts" {
     assert rescan_note(2u64, 0u64).contains("nothing detected now")
     assert rescan_note(2u64, 0u64).contains("2")
@@ -5196,7 +5300,7 @@ test "schedule deletion is gated to blocked force review" {
     let s = empty_state()
     assert !schedule_delete_available(s)
     let a = sched_sample_app("Blocked App", "Vendor")
-    a.install_location = "Q:\\Software\\Blocked App"
+    a.install_location = "E:\\Software\\Blocked App"
     s.depth_app = Option.Some(a)
     s.depth_resolvable = true
     assert !schedule_delete_available(s)
@@ -5437,4 +5541,91 @@ test "canonical nathwn palette sRGB tokens and contrast rules" {
     assert pal_contrast(dim, skin) > 6.0
     assert pal_contrast(deepred, skin) > 4.8
     assert pal_contrast(blood, skin) < 4.5
+}
+
+test "auto-finalize optional scan pref defaults on and gates the finalize scan" {
+    provide { std.sys.Host, WinRegSys, WinNativeSys } {
+        assert pref_auto_depth_scan(-1)
+        assert pref_auto_depth_scan(1)
+        assert !pref_auto_depth_scan(0)
+        let s = empty_state()
+        assert s.auto_depth_scan
+        assert auto_scan_toggle_label(s) == "Auto scan: on"
+        s.depth_app = Option.Some(sched_sample_app("Auto Scan App", "Vendor"))
+        s.depth_native = true
+        s.removal_done = true
+        s.trace_lines = ["1\t2\tC:\\leftover.lnk\tx"]
+        s.trace_checked = trace_default_checked(s.trace_lines)
+        assert should_auto_finalize_scan(s)
+        s.auto_depth_scan = false
+        assert auto_scan_toggle_label(s) == "Auto scan: off"
+        assert !should_auto_finalize_scan(s)
+        finalize_removal(mut s)
+        assert s.depth_scan_conts.len() == 0u64
+        assert !s.depth_scanning
+        assert s.depth_step == 3u8
+        assert s.depth_scanned
+        assert s.depth_note.contains("Auto leftover scan is off")
+        assert !s.finalizing && !s.force_busy
+    }
+}
+
+test "auto-finalize after scan hands leftovers to review with no auto-delete" {
+    provide { WinNativeSys } {
+        let s = empty_state()
+        s.depth_native = true
+        s.removal_done = true
+        s.depth_app = Option.Some(sched_sample_app("Auto Scan App", "Vendor"))
+        s.trace_lines = ["1\t2\tC:\\leftover.lnk\tx"]
+        s.trace_checked = trace_default_checked(s.trace_lines)
+        s.depth_findings = [tree_sample_finding(FindingKind.File, "C:/checked.dat")]
+        s.depth_checked = [true]
+        s.finalizing = true
+        s.force_busy = true
+        s.owned_confirm = true
+        finalize_start_after_scan(mut s)
+        assert s.depth_step == 3u8
+        assert s.depth_scanned
+        assert !s.finalizing && !s.force_busy && !s.owned_confirm && !s.cleaning
+        assert s.depth_note.contains("confirm Delete selected")
+        // Nothing detected still auto-closes.
+        let z = empty_state()
+        z.depth_native = true
+        z.removal_done = true
+        z.depth_app = Option.Some(sched_sample_app("Clean App", "Vendor"))
+        finalize_start_after_scan(mut z)
+        assert z.autoclose_pending
+        assert z.depth_step == 4u8
+        assert swept_autoclose(z)
+    }
+}
+
+test "confirmed review path builds apply payloads only from checked items" {
+    let s = empty_state()
+    s.depth_step = 3u8
+    s.removal_done = true
+    s.trace_lines = ["1\t2\tC:\\checked.lnk\tx", "1\t2\tC:\\keep.lnk\tx"]
+    s.trace_checked = [true, false]
+    s.depth_findings = [tree_sample_finding(FindingKind.File, "C:/checked.dat"), tree_sample_finding(FindingKind.File, "C:/keep.dat")]
+    s.depth_checked = [true, false]
+    // First click arms only; no clean starts.
+    assert !review_delete_step(mut s, "")
+    assert s.owned_confirm && !s.cleaning
+    assert s.depth_note.contains("Click Confirm delete selected again to delete.")
+    // Selection mutators disarm the armed confirmation.
+    step3_set_node_checked(mut s, 0u64, 0u64, false)
+    assert !s.owned_confirm
+    step3_set_node_checked(mut s, 0u64, 0u64, true)
+    // Second click confirms; only checked rows enter the apply=1 chunks.
+    assert !review_delete_step(mut s, "")
+    assert review_delete_step(mut s, "")
+    assert !s.owned_confirm
+    assert begin_clean_busy(mut s)
+    assert s.cleaning
+    assert s.clean_trace_chunks.len() == 1u64
+    assert s.clean_trace_chunks[0].contains("C:\\checked.lnk")
+    assert !s.clean_trace_chunks[0].contains("C:\\keep.lnk")
+    assert s.clean_depth_chunks.len() == 1u64
+    assert s.clean_depth_chunks[0].contains("C:/checked.dat")
+    assert !s.clean_depth_chunks[0].contains("C:/keep.dat")
 }

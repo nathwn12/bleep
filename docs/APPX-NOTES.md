@@ -1,16 +1,16 @@
-# Store packages in Bleed 0.1.1
+# Store packages in Bleek 1.0.0
 
 The Store view (**View → Microsoft Store apps**) uses Windows Runtime directly. [store.c](../store.c) owns the C interface declarations, package discovery and removal. [ui.blood](../ui.blood) starts the worker and checks registration after removal.
 
 ## Inventory
 
-`bleed_store_start` runs the export on a worker. `bl_activate` initializes WinRT, obtains the activation factory for `Windows.Management.Deployment.PackageManager` and queries the activated object for `IPackageManager`.
+`bleek_store_start` runs the export on a worker. `bl_activate` initializes WinRT, obtains the activation factory for `Windows.Management.Deployment.PackageManager` and queries the activated object for `IPackageManager`.
 
 `bl_collect` calls `FindPackagesByUserSecurityId` with a null SID for the current user's packages. If the process is elevated and `IPackageManager9` is available, it also tries `FindProvisionedPackages`. The UTF-8 tab-separated export has 11 columns: package full name, family name, display name, publisher, version, install location, `IsUser`, `IsMachine`, package type, installed date (`InstalledDate`) and logical size in bytes (`SizeBytes`). Unknown fields stay blank. The flags identify the enumeration passes. They do not establish which users have the package or whether Windows permits removal.
 
 ## Removal contract
 
-Keep the full package name from `Store\` in the app source. Display names and family names cannot identify a specific version and architecture. `bleed_store_remove(full_name, 0)` checks registration; a nonzero `apply` requests `RemovePackageAsync`. This path does not deprovision packages for future users.
+Keep the full package name from `Store\` in the app source. Display names and family names cannot identify a specific version and architecture. `bleek_store_remove(full_name, 0)` checks registration; a nonzero `apply` requests `RemovePackageAsync`. This path does not deprovision packages for future users.
 
 | Result | Meaning |
 | ---: | --- |

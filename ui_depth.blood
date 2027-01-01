@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 // Per-app removal window (Revo/Geek model, clean-room implementation).
 // One window, three auto phases (no Step N of 4 chrome, no Back/Next/Finish chain):
@@ -8,7 +8,7 @@ namespace bleed
 //                [Delete selected (N)] [Close].
 //   C Removed  - plain summary and Close only. A finished scan with zero items goes
 //                straight here. A failed purge stays honest: folder not removed yet,
-//                exact .bleed-{tag} path, Retry folder removal + quiet Undo removal.
+//                exact .bleek-{tag} path, Retry folder removal + quiet Undo removal.
 //
 // Tree rules (ui.blood owns the message handlers; this file owns the layout + pure cascade):
 //   Group order: Folders -> Shortcuts -> Registry -> Services -> Tasks.
@@ -68,7 +68,6 @@ pub const DSCAN_CONT_NONE: u8 = 0u8
 pub const DSCAN_CONT_CLEAN: u8 = 1u8
 pub const DSCAN_CONT_CLEAN_CANCELLED: u8 = 2u8
 pub const DSCAN_CONT_FINALIZE: u8 = 3u8
-pub const DSCAN_CONT_FINISH_PRIMARY: u8 = 4u8
 pub const DSCAN_CONT_OWNED: u8 = 6u8
 pub const DSCAN_CONT_DEPTH_DO: u8 = 8u8
 pub const DSCAN_CONT_RECYCLE: u8 = 9u8
@@ -127,7 +126,7 @@ pub fn scan_depth_for_app_sync(mut s: AppState) needs { std.sys.Fs, std.sys.Env,
 fn dscan_file(kind: str) -> str needs { WinRegSys, WinNativeSys } {
     let dir = env_var("TEMP").unwrap_or("")
     if dir.len() == 0u64 { return "" }
-    let leaf = "bleed-dscan-${WinNativeSys.process_id()}-$kind.tsv"
+    let leaf = "bleek-dscan-${WinNativeSys.process_id()}-$kind.tsv"
     if dir.ends_with("\\") { "${dir}$leaf" } else { "${dir}\\$leaf" }
 }
 
@@ -143,7 +142,7 @@ fn dscan_cleanup_files() needs { WinRegSys, WinNativeSys } {
 }
 
 /// Start the leftover scan off-thread: write the request file, spawn a
-/// child copy of this process (--bleed-depth-scan, store.c pattern),
+/// child copy of this process (--bleek-depth-scan, store.c pattern),
 /// set depth_scanning. Completion is applied by poll_depth_scan on a
 /// DepthTick; `cont` names the caller continuation. Returns true when
 /// the async scan is in flight (caller returns and lets the poll apply
@@ -219,7 +218,7 @@ pub fn poll_depth_scan(mut s: AppState) -> bool needs { std.sys.Fs, std.sys.Env,
     true
 }
 
-// ---- Off-thread scan job files (parent GUI <-> --bleed-depth-scan child) ----
+// ---- Off-thread scan job files (parent GUI <-> --bleek-depth-scan child) ----
 // TSV with %-escaping for %, tab, CR, LF so any field survives one line.
 
 pub fn dscan_escape(s: str) -> str {
@@ -291,7 +290,7 @@ pub fn encode_dscan_request(app: AppEntry, tier: u8, removal_done: bool) -> str 
     let rd = if removal_done { "1" } else { "0" }
     let sys = if app.system_component { "1" } else { "0" }
     let msi = if app.msi { "1" } else { "0" }
-    let out = "BLEEDDSCAN1\t${tier}\t$rd\n$sys\n${dscan_escape(app.name)}\n${dscan_escape(app.publisher)}\n${dscan_escape(app.version)}\n${dscan_escape(app.install_location)}\n${dscan_escape(app.display_icon)}\n${dscan_escape(app.uninstall_string)}\n${dscan_escape(app.quiet_uninstall)}\n$msi\n${dscan_escape(app.source)}\n${app.size_bytes}\n${dscan_escape(app.install_date)}\n"
+    let out = "BLEEKDSCAN1\t${tier}\t$rd\n$sys\n${dscan_escape(app.name)}\n${dscan_escape(app.publisher)}\n${dscan_escape(app.version)}\n${dscan_escape(app.install_location)}\n${dscan_escape(app.display_icon)}\n${dscan_escape(app.uninstall_string)}\n${dscan_escape(app.quiet_uninstall)}\n$msi\n${dscan_escape(app.source)}\n${app.size_bytes}\n${dscan_escape(app.install_date)}\n"
     out
 }
 
@@ -299,7 +298,7 @@ pub fn parse_dscan_request(text: str) -> Option<DscanRequest> {
     let lines = dscan_lines(text)
     if lines.len() < 13u64 { return Option.None }
     let head = dscan_tabs(lines[0].clone())
-    if head.len() < 3u64 || head[0].clone() != "BLEEDDSCAN1" { return Option.None }
+    if head.len() < 3u64 || head[0].clone() != "BLEEKDSCAN1" { return Option.None }
     let tier = dscan_parse_u64(head[1].clone())
     if tier > 255u64 { return Option.None }
     let app = AppEntry {
@@ -386,7 +385,7 @@ pub fn confidence_from_code(c: u64) -> Confidence {
 /// count), then escaped error lines, then one TSV finding per line
 /// (name, kind code, path, evidence, risk code, confidence code).
 pub fn encode_dscan_result(findings: Vec<Finding>, elapsed_ms: u64, surfaces: u64, errors: Vec<str>) -> str {
-    let out = "BLEEDDSCAN1\t${findings.len()}\t$elapsed_ms\t$surfaces\t${errors.len()}\n"
+    let out = "BLEEKDSCAN1\t${findings.len()}\t$elapsed_ms\t$surfaces\t${errors.len()}\n"
     for e in errors { out = "${out}${dscan_escape(e)}\n" }
     for f in findings {
         out = "${out}${dscan_escape(f.name)}\t${finding_kind_code(f.kind)}\t${dscan_escape(f.path)}\t${dscan_escape(f.evidence)}\t${risk_code(f.risk)}\t${confidence_code(f.confidence)}\n"
@@ -398,7 +397,7 @@ pub fn parse_dscan_result(text: str) -> Option<DepthScanResult> {
     let lines = dscan_lines(text)
     if lines.len() == 0u64 { return Option.None }
     let head = dscan_tabs(lines[0].clone())
-    if head.len() < 5u64 || head[0].clone() != "BLEEDDSCAN1" { return Option.None }
+    if head.len() < 5u64 || head[0].clone() != "BLEEKDSCAN1" { return Option.None }
     let count = dscan_parse_u64(head[1].clone())
     let elapsed_ms = dscan_parse_u64(head[2].clone())
     let surfaces = dscan_parse_u64(head[3].clone())
@@ -1069,7 +1068,7 @@ pub fn phase_a_title(s: AppState, a: AppEntry) -> str {
 }
 
 pub fn phase_a_status(s: AppState, a: AppEntry) -> str {
-    if s.reboot_needed { return "Restart Windows, then reopen Bleed to verify the removal." }
+    if s.reboot_needed { return "Restart Windows, then reopen ${DISPLAY} to verify the removal." }
     if s.depth_step == 2u8 {
         if s.depth_note.len() > 0u64 { return s.depth_note.clone() }
         if s.depth_native { return "Running the uninstaller and checking for leftovers…" }
@@ -1399,7 +1398,7 @@ fn finish_summary(s: AppState, a: AppEntry) -> FinishSummary {
     }
     FinishSummary {
         heading: "${a.name} was not removed.",
-        sub: "Bleed did not remove this program.",
+        sub: "${DISPLAY} did not remove this program.",
         lines: [note_line.clone(), traced_line.clone(), leftover_line.clone()],
         folder_deleted: false,
     }
@@ -1469,7 +1468,7 @@ fn depth_top_bar(mut v: ui.View<UiMsg>, s: AppState) {
     let sep = v.style(ui.Style { bg: .Some(LINE), ..ui.Style.plain() })
     v.row("d-topbar", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 0.0, align: .Center, style: bar }) { mut v =>
         v.row("d-topbar-main", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            app_icon(mut v, "d-bleed-ico", "bleed", 18.0, s.depth_brand)
+            app_icon(mut v, "d-bleek-ico", "bleek", 18.0, s.depth_brand)
             let bst = v.style(ui.Style {
                 color: .Some(CREAM),
                 font: ui.Font.sized(14.0, s.display_face),
@@ -1478,7 +1477,7 @@ fn depth_top_bar(mut v: ui.View<UiMsg>, s: AppState) {
             })
             let clip = v.style(ui.Style { clip_children: true, ..ui.Style.plain() })
             v.row("d-brand-box", ui.Box { w: .Fixed(58.0), h: .Fixed(26.0), align: .Center, style: clip }) { mut v =>
-                v.text("d-brand", "BLEED", bst)
+                v.text("d-brand", DISPLAY, bst)
             }
             v.rect("d-sep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: sep })
             let lbl = v.style(ui.Style { color: .Some(PALE), font: ui.Font.sized(11.0, ui.FACE_MEDIUM), ..ui.Style.plain() })
@@ -1633,7 +1632,7 @@ test "dscan request roundtrips app tier and removal flag" {
     assert r.app.size_bytes == 1048576u64 && r.app.install_date == "2026-01-15"
     assert r.app.system_component && !r.app.msi
     assert parse_dscan_request("").is_none()
-    assert parse_dscan_request("BLEEDDSCAN1\t1\n").is_none()
+    assert parse_dscan_request("BLEEKDSCAN1\t1\n").is_none()
 }
 
 test "dscan result roundtrips findings errors and codes" {
@@ -1979,8 +1978,8 @@ test "both sources merge duplicate folder and shortcut and count each node once"
 test "self-trace rows are dropped at capture and never counted" {
     let s = tree_state_traced(true)
     let lines = tp_trace_lines()
-    lines.push("2\t2\tHKCU\\Software\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\texact=Bleed")
-    lines.push("5\t2\tC:\\Program Files\\TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tinstall-dir")
+    lines.push("2\t2\tHKCU\\${REG_KEY}\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\texact=${DISPLAY}")
+    lines.push("5\t2\tC:\\Program Files\\TablePlus.bleek-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}\tinstall-dir")
     set_trace_from_report(mut s, std.text.join(lines, "\n"))
     // Dropped into state at capture: nothing left for the view to conceal.
     assert s.trace_lines.len() == 68u64
@@ -1993,8 +1992,8 @@ test "self-trace rows are dropped at capture and never counted" {
     assert trace_visible_count(s.trace_lines) == 68u64
     let i = 0u64
     while i < m.nodes.len() {
-        assert !m.nodes[i].path.lower().contains(".bleed-")
-        assert !m.nodes[i].path.lower().contains("\\software\\bleed")
+        assert !m.nodes[i].path.lower().contains(".bleek-")
+        assert !m.nodes[i].path.lower().contains("\\${REG_KEY}".lower())
         i = i + 1u64
     }
 }
@@ -2465,6 +2464,26 @@ test "Delete selected paints busy frame before work and ignores duplicate clicks
     assert z.depth_note == "Select leftover items to clean."
 }
 
+test "Review leftovers two-click confirm gates deletion" {
+    let s = tree_state_traced(true)
+    s.removal_done = true
+    s.depth_step = 3u8
+    let m = build_tree(s)
+    assert tree_clean_msg(s, m) == UiMsg.CleanTrace
+    assert tree_clean_label(step3_selected_count(s)) == "Delete selected (68)"
+    assert !review_delete_step(mut s, "")
+    assert s.owned_confirm && !s.cleaning
+    assert s.depth_note.contains("Confirm delete selected again")
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let w = ui.Scene.open<UiMsg>(2048, 720.0, 560.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(s, mut sh, text, revo_depth_draw)
+    let footer = ui.key("root").child("depth-footer")
+    assert w.rect_of(footer.child("d-delete")) is .Some(_)
+    assert w.control(footer.child("d-delete")) is .Some(_)
+}
+
 test "offscreen findings chrome stays fixed across states and widths" {
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
@@ -2593,4 +2612,27 @@ test "gap finalize progress is real not fake 84" {
     assert finalize_percent(s) == 100u64
     s.finalize_total = 0u64
     assert finalize_percent(s) == 0u64
+}
+
+test "review leftovers keeps pre-selected policy possible marks and two-click confirm" {
+    let s = empty_state()
+    s.removal_done = true
+    s.depth_step = 3u8
+    s.depth_scanned = true
+    s.depth_findings = [
+        tree_finding("App", FindingKind.File, "C:\\a.dat", "ev", Risk.Safe, Confidence.Verified),
+        tree_finding("App", FindingKind.File, "C:\\b.dat", "ev", Risk.Moderate, Confidence.Likely),
+        tree_finding("App", FindingKind.File, "C:\\c.dat", "ev", Risk.Moderate, Confidence.Possible),
+    ]
+    s.depth_checked = depth_default_checked(s.depth_findings)
+    assert s.depth_checked == [true, true, true]
+    assert depth_phase(s) == PHASE_FINDINGS
+    let m = build_tree(s)
+    assert m.total == 3u64 && m.checked == 3u64
+    assert tree_clean_label(m.checked) == "Delete selected (3)"
+    let possible_hot: u64 = 0u64
+    for n in m.nodes {
+        if n.conf_label == "Possible" && n.hot { possible_hot = possible_hot + 1u64 }
+    }
+    assert possible_hot == 1u64
 }

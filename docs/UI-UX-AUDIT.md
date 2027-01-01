@@ -1,14 +1,14 @@
-# bleed UI/UX Audit — modern desktop practices
+# bleek UI/UX Audit — modern desktop practices
 
-> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleed schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [1.0.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
 Date: 2026-12-27. Scope: `ui_main.blood`, `ui.blood`, `caption.c`. No GUI or window was launched; all layout measurements came from hidden `ui.Scene` harnesses (`ui.Scene.open` + `step_outline_with` + `FakeShell` + `OutlineText`).
 
-Design constraints at the time: canonical 16-token Bleed palette (WCAG text ≥4.5:1), lean 3-control home (Search · Menu · Uninstall), compact floating 196×296 pt dropdown (`ui.blood`), fast/ultra-fast, no admin locks, no mode selection, no Scan Only, no AI slop / big gradients.
+Design constraints at the time: canonical 16-token Bleek palette (WCAG text ≥4.5:1), lean 3-control home (Search · Menu · Uninstall), compact floating 196×296 pt dropdown (`ui.blood`), fast/ultra-fast, no admin locks, no mode selection, no Scan Only, no AI slop / big gradients.
 
 ## 1. Researched practices and sources
 
-| Priority | Rule / ID | Source | Applies to bleed |
+| Priority | Rule / ID | Source | Applies to bleek |
 | --- | --- | --- | --- |
 | P0 | `virtualize-lists` — "Virtualize lists with 50+ items to improve memory efficiency and scroll performance" | `ui-ux-pro-max` `references/quick-reference.md:81` (`ux-guidelines.csv`, Performance, HIGH) | Yes: 120 rows/page, 463 after install, ~23 visible rows in a 675 pt viewport. |
 | P0 | `Use ItemsRepeater for custom lists` — "Virtualizing layout with full control" | `ui-ux-pro-max` `stacks/winui.csv` (Performance, Medium; verified 2026-08-13), https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/items-repeater | Yes: equivalent to `ui.ListAt` / `ui.VList` in `pkg/ui`. |
@@ -37,7 +37,7 @@ Microsoft primary sources fetched:
 | `ui_main.blood` (`draw_main` Enter key) | F5 refresh, Ctrl+F search, Escape menu-close, Enter on selected row (`UiMsg.Context`). | **P1 — fixed:** verified with `UxKeyApp` `ui.Scene` input test; zero layout shift. |
 | `ui.blood:27-31, 174-175, 670-684` | `ROW_H = 30.0`, `MAX_MAIN_ROWS = 120`, `ICON_CHUNK = 6`, `ICON_TICK_MS = 24`, `load_icon_batch` progressive 6 icons/turn. | Good; preserved verbatim. Icon slots are page-relative, matching `at.first..at.end` in `table_rows_window`. |
 | `ui.blood:411-430` (`flat_btn`) and `ui.blood:518-545` (`menu_btn`) | Disabled controls drop `on_click`, use `TILE`/`PANEL` bg and `MAUVE` ink; `MAUVE` on `TILE` = 6.96:1, `MAUVE` on `LINE` = 4.71:1. Focus-visible uses `pressed_bg` (`LINE2`/`LINE`); active dot is `BLOOD`. | Good; compact floating dropdown and canonical palette unchanged. |
-| `caption.c:244-266` (`bleed_asset`) / `caption.c:267-287` (`bleed_pref`) | Win32 caption/prefs/asset helpers; no UI layout. | No UI/UX defect in scope. |
+| `caption.c:244-266` (`bleek_asset`) / `caption.c:267-287` (`bleek_pref`) | Win32 caption/prefs/asset helpers; no UI layout. | No UI/UX defect in scope. |
 | Palette contrast (measured sRGB) | CREAM on VOID 15.82:1; PALE on TILE 11.42:1; MAUVE on VOID 8.01:1; MAUVE on TILE 6.96:1; CREAM on DEEPRED 5.80:1; BLOOD selection border on LINE 4.22:1 (≥3:1 non-text). | Passes WCAG AA; canonical palette overrides any generic palette from the skill. |
 
 ## 3. Applied at audit time (in `draw_main`)
@@ -72,7 +72,7 @@ Microsoft primary sources fetched:
 
 Baseline rects (unchanged): `col-head` y=87 h=26, `status` y=789 h=36, `results-0` y=114 h=675, `app-row-0` y=114 h=30, `app-row-19` y=684 h=30, `app-row-20` y=714 h=30 at both 588 and 1200 pt.
 
-Historical verification (sequential, temporary workspace): `blood check --db ...` → `ok: check`; `blood test --db ...` → `ok listed=0 picked=90 executed=90 passed=90 failed=0 skipped=0 refused=0` (82 pre-existing + 8 virtualization/UX tests); `blood build -o ...\bleed-cli.exe --db ...` → exit 0. No GUI window was launched.
+Historical verification (sequential, temporary workspace): `blood check --db ...` → `ok: check`; `blood test --db ...` → `ok listed=0 picked=90 executed=90 passed=90 failed=0 skipped=0 refused=0` (82 pre-existing + 8 virtualization/UX tests); `blood build -o ...\bleek-cli.exe --db ...` → exit 0. No GUI window was launched.
 
 An experimental row-level `v.begin_memo_prefixed` (`x:Phase` equivalent) was also measured and **reverted**: it added MemoBook capture allocations (4480 vs 501 cumulative before warm frame) without reducing declared/laid-out nodes (1110 / 1594 unchanged), so it was not a win.
 
@@ -81,7 +81,7 @@ An experimental row-level `v.begin_memo_prefixed` (`x:Phase` equivalent) was als
 | Practice | Reason |
 | --- | --- |
 | 44×44 pt / 48×48 dp touch targets (`touch-target-size`, `touch-spacing`) | `pro-rules.md` scope notice: mobile/touch only. Desktop mouse/keyboard app; 30 pt row and 26 pt header controls match Geek/Revo density and the owner's compact-dropdown constraint. |
-| Generic skill palettes / design-system generation (`--design-system`) | The canonical 16-token Bleed palette is SSOT and passes WCAG ≥4.5:1 for all text pairs; generic palettes would violate it. |
+| Generic skill palettes / design-system generation (`--design-system`) | The canonical 16-token Bleek palette is SSOT and passes WCAG ≥4.5:1 for all text pairs; generic palettes would violate it. |
 | Fluent Mica/Acrylic, rounded cards, ContentDialog (`stack winui` Styling / Controls) | Speed promise and no AI slop / big gradients; `ui.blood` uses flat VOID/TILE/PANEL surfaces and a 196×296 pt floating dropdown that must not change. |
 | Animations, GSAP presets, spring transitions (`reduced-motion`, `spring-physics`) | No decorative motion in `draw_main`; speed promise and 60 fps budget favor instant feedback. |
 | Changing column widths, disabled button contrast, status bar, native chrome | Exact-appearance requirement; audit found no defect requiring changes there. `ui.blood` was changed only to carry the virtual list state, scroll/resize messages and index rebuilds. |

@@ -2,13 +2,13 @@
 
 **Measured:** 2026-12-27 on Windows 10/11 x64, AMD Ryzen 7 5800X (8C/16T), sequential runs, warm OS registry/icon cache, no GUI launched, no uninstall executed. Host inventory: **463 apps** (430 HKLM ARP, 30 HKCU ARP, 3 MSI-only; 554 ARP keys, 291 MSI products, 178 non-empty `DisplayIcon` values).
 
-**Scope:** The tier table covers a 2,303,488-byte development binary. A later optimized build recorded 158.74 ms median wall time and 109 ms median internal time for `--ultra-fast --json` over five runs. Neither series establishes release performance. In 0.1.0, `--default` and `--deep` use the same scan implementation.
+**Scope:** The tier table covers a 2,303,488-byte development binary. A later optimized build recorded 158.74 ms median wall time and 109 ms median internal time for `--ultra-fast --json` over five runs. Neither series establishes release performance. These figures predate the 1.0.0 rebrand and are superseded for 1.0.0 release claims; identity and version are now generated from `bleek.conf` via `sync-config.ps1`.
 
 **Timing method:** PowerShell `System.Diagnostics.Stopwatch` around `Process.Start` → stdout EOF + `WaitForExit()` (includes ~13–15 ms process startup, JSON serialization and stdout write). `scan elapsed_ms` is the in-process `run_scan` clock reported in the JSON.
 
 ## 1. CLI tier timings (5 runs each)
 
-Command pattern: `.\bleed-cli.exe <TIER> --json`
+Command pattern: `.\bleek-cli.exe <TIER> --json`
 
 | Tier | Median wall (ms) | Min–max (ms) | Median scan `elapsed_ms` | Apps | Findings | JSON bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ Text and JSON medians differed by less than 4 ms. These runs did not isolate ser
 
 ## 2. Native preflight only (no launches, no writes)
 
-Harness: a tiny C program with `#include "cleanup.c"`, fed a UTF-16LE TSV of `(source, name, uninstall_string, install_location)` extracted from `--ultra-fast --json`. Calls `bleed_uninstall(0, src, name, cmd, 0)` and `bleed_force(0, src, name, loc, 0)` for all 463 apps. Compile command:
+Harness: a tiny C program with `#include "cleanup.c"`, fed a UTF-16LE TSV of `(source, name, uninstall_string, install_location)` extracted from `--ultra-fast --json`. Calls `bleek_uninstall(0, src, name, cmd, 0)` and `bleek_force(0, src, name, loc, 0)` for all 463 apps. Compile command:
 
 ```powershell
 clang -O2 -municode -o preflight.exe preflight.c -ladvapi32 -lshell32 -lshlwapi -lmsi -lwintrust -lcrypt32 -lole32 -luuid -luser32
@@ -43,16 +43,16 @@ clang -O2 -municode -o preflight.exe preflight.c -ladvapi32 -lshell32 -lshlwapi 
 | Preflight mode | Median wall (ms) | Min–max (ms) | Median in-process work (ms) |
 | --- | ---: | ---: | ---: |
 | none (TSV parse only) | 13.08 | 12.87–22.68 | 0.11 |
-| `bleed_uninstall(...,0)` only | 29.70 | 29.42–34.11 | 16.99 |
-| `bleed_force(...,0)` only | 41.32 | 40.49–43.92 | 28.35 |
+| `bleek_uninstall(...,0)` only | 29.70 | 29.42–34.11 | 16.99 |
+| `bleek_force(...,0)` only | 41.32 | 40.49–43.92 | 28.35 |
 | **both (all 463 apps)** | **58.24** | 56.51–64.14 | **43.52** |
 
 Eligibility counts (identical on all 5 runs):
 
 | Preflight | Eligible | Unsupported | Return-code breakdown |
 | --- | ---: | ---: | --- |
-| `bleed_uninstall(...,0)` | **75** | **388** | `-21`=3 (empty cmd), `-22`=383 (unparseable/MSIEXEC cmd), `0`=5 |
-| `bleed_force(...,0)` | **9** | **454** | `-11`=365 (empty InstallLocation), `-12`=80 (unsafe path/name), `-15`=3, `-16`=1, `-25`=2 (app windows open), `0`=3 |
+| `bleek_uninstall(...,0)` | **75** | **388** | `-21`=3 (empty cmd), `-22`=383 (unparseable/MSIEXEC cmd), `0`=5 |
+| `bleek_force(...,0)` | **9** | **454** | `-11`=365 (empty InstallLocation), `-12`=80 (unsafe path/name), `-15`=3, `-16`=1, `-25`=2 (app windows open), `0`=3 |
 
 ## Historical profiling
 

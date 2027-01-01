@@ -3,37 +3,29 @@ param([string]$Database)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    # Single version source: theme.blood VERSION. The manifest version in
-    # package.blood is rewritten from it below (no-op when already equal)
-    # and the PE file/product versions are stamped from it, so no second
-    # hardcoded copy can drift.
-    $theme = Get-Content theme.blood -Raw
-    if ($theme -notmatch 'pub const VERSION: str = "([^"]+)"') { throw 'VERSION not found in theme.blood' }
-    $ver = $Matches[1]
-    $pkgPath = Join-Path $PSScriptRoot 'package.blood'
-    $pkg = [IO.File]::ReadAllText($pkgPath)
-    $pkgNew = [regex]::Replace($pkg, 'version:\s*"[^"]*"', "version: `"$ver`"", 1)
-    if ($pkgNew -ne $pkg) {
-        [IO.File]::WriteAllText($pkgPath, $pkgNew, (New-Object Text.UTF8Encoding($false)))
-    }
+    # Single source of truth: bleek.conf -> generated identity + package version.
+    & "$PSScriptRoot\sync-config.ps1"
+    if ($LASTEXITCODE) { throw 'Identity sync failed' }
+    $c = Get-Content (Join-Path $PSScriptRoot 'bleek.conf') -Raw | ConvertFrom-Json
+
     # Ship combo chosen by --self-profile shootout (2026-12-28): opt 3 + lto
     # thin had the fastest internal ultra-fast scan median (25ms vs 27ms for
     # opt z + lto full) with identical 461-app output.
     $options = @('--release', '--opt', '3', '--lto', 'thin')
     if ($Database) { $options += @('--db', $Database) }
-    blood build -o bleed-cli.exe @options
+    blood build -o $c.cli_exe @options
     if ($LASTEXITCODE) { throw 'Blood build failed' }
-    rcedit.exe bleed-cli.exe --set-icon assets/bleed.ico --set-file-version "$ver.0" --set-product-version "$ver.0" `
-        --set-version-string ProductName Bleed --set-version-string FileDescription 'Bleed uninstaller' `
-        --set-version-string OriginalFilename bleed.exe --set-version-string InternalName bleed
+    rcedit.exe $c.cli_exe --set-icon "assets/$($c.name).ico" --set-file-version "$($c.version).0" --set-product-version "$($c.version).0" `
+        --set-version-string ProductName $c.display --set-version-string FileDescription $c.description `
+        --set-version-string OriginalFilename $c.gui_exe --set-version-string InternalName $c.name
     if ($LASTEXITCODE) { throw 'Resource embedding failed' }
-    llvm-objcopy --subsystem=windows bleed-cli.exe bleed.exe
+    llvm-objcopy --subsystem=windows $c.cli_exe $c.gui_exe
     if ($LASTEXITCODE) { throw 'GUI packaging failed' }
-    $stripped = 'bleed.strip.exe'
+    $stripped = "$($c.name).strip.exe"
     try {
-        llvm-strip --strip-all bleed.exe -o $stripped
+        llvm-strip --strip-all $c.gui_exe -o $stripped
         if ($LASTEXITCODE) { throw 'Symbol stripping failed' }
-        Move-Item -Force $stripped bleed.exe
+        Move-Item -Force $stripped $c.gui_exe
     } finally {
         if (Test-Path $stripped) { Remove-Item -Force $stripped }
     }

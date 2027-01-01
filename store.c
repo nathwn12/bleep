@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include "identity.h"
 
 /* Minimal WinRT ABI declarations (no C++/WinRT or third-party headers).
  * Interface vtables are exact prefixes of the Windows SDK WinRT ABI. */
@@ -501,7 +502,7 @@ static int bl_collect(BlPkgList *list) {
     return (int)list->count;
 }
 
-int bleed_store_list(uint64_t hwnd, uint64_t cap, uint64_t flags) {
+int bleek_store_list(uint64_t hwnd, uint64_t cap, uint64_t flags) {
     (void)hwnd; (void)cap; (void)flags;
     BlPkgList list;
     int n = bl_collect(&list);
@@ -544,7 +545,7 @@ done:
  * tree sum as bl_measure, under a tighter caller budget. Returns 1 with
  * *out_bytes set on a complete walk (an empty folder measures 0), else 0
  * unknown. Never publishes partial totals. */
-int bleed_dir_size(const wchar_t *path, unsigned budget_ms, unsigned entry_cap,
+int bleek_dir_size(const wchar_t *path, unsigned budget_ms, unsigned entry_cap,
                    uint64_t *out_bytes) {
     if (!path || !*path || !out_bytes || !budget_ms || !entry_cap) return 0;
     *out_bytes = 0;
@@ -576,7 +577,7 @@ static void bl_measure(BlPkg *p, ULONGLONG deadline) {
 }
 
 
-int bleed_store_export(const wchar_t *out_path) {
+int bleek_store_export(const wchar_t *out_path) {
     if (!out_path || !*out_path || wcslen(out_path) >= 32768) return -1;
     BlPkgList list;
     int n = bl_collect(&list);
@@ -645,7 +646,7 @@ int bleed_store_export(const wchar_t *out_path) {
     return ok ? n : -4;
 }
 
-int bleed_store_remove(const wchar_t *package_full_name, int apply) {
+int bleek_store_remove(const wchar_t *package_full_name, int apply) {
     if (!package_full_name || !*package_full_name || wcslen(package_full_name) >= 512) return -1;
     void *factory = NULL;
     int initialized = 0;
@@ -719,7 +720,7 @@ int bleed_store_remove(const wchar_t *package_full_name, int apply) {
 }
 
 /* Asynchronous Store discovery: startup stays fast and the scan runs only
- * when the Store tab requests it, writing to %TEMP%\bleed-store.tsv. */
+ * when the Store tab requests it, writing to %TEMP%\bleek-store.tsv. */
 typedef struct { wchar_t path[MAX_PATH]; } BlStoreJob;
 
 static HANDLE bl_store_worker = NULL;
@@ -732,19 +733,19 @@ static int bl_store_resolve_path(const wchar_t *out, DWORD cap) {
     if (!n || n >= MAX_PATH || (DWORD)n + 40 >= cap) return 0;
     wchar_t *dst = (wchar_t *)out;
     memcpy(dst, dir, n * sizeof(wchar_t));
-    // Per-process filename: two bleed instances must not clobber one job.
-    int wrote = swprintf_s(dst + n, cap - n, L"bleed-store-%lu.tsv", (unsigned long)GetCurrentProcessId());
+    // Per-process filename: two bleek instances must not clobber one job.
+    int wrote = swprintf_s(dst + n, cap - n, L"%ls-store-%lu.tsv", BLEEK_NAME_W, (unsigned long)GetCurrentProcessId());
     return wrote > 0;
 }
 
 static unsigned __stdcall bl_store_worker_fn(void *arg) {
     BlStoreJob *job = (BlStoreJob *)arg;
-    int rc = bleed_store_export(job->path);
+    int rc = bleek_store_export(job->path);
     free(job);
     return (unsigned)rc;
 }
 
-// Dead-process store-temp sweep: bleed-store-<pid>.tsv files whose owner
+// Dead-process store-temp sweep: bleek-store-<pid>.tsv files whose owner
 // pid is gone are deleted before a new job starts, so a crash-killed GUI
 // leaves at most one stale file instead of accumulating one per pid.
 static void sweep_dead_store_files(void) {
@@ -752,7 +753,7 @@ static void sweep_dead_store_files(void) {
     DWORD n=GetTempPathW(MAX_PATH,dir);
     if (!n || n+32>=MAX_PATH) return;
     wchar_t pat[MAX_PATH];
-    swprintf(pat,MAX_PATH,L"%lsbleed-store-*.tsv",dir);
+    swprintf(pat,MAX_PATH,L"%ls%ls-store-*.tsv",dir,BLEEK_NAME_W);
     DWORD self=GetCurrentProcessId();
     WIN32_FIND_DATAW fd;
     HANDLE h=FindFirstFileW(pat,&fd);
@@ -761,7 +762,9 @@ static void sweep_dead_store_files(void) {
     do {
         if (++count>256) break;
         const wchar_t *p=fd.cFileName;
-        if (_wcsnicmp(p,L"bleed-store-",12)) continue;
+        wchar_t prefix[64];
+        swprintf(prefix, 64, L"%ls-store-", BLEEK_NAME_W);
+        if (_wcsnicmp(p, prefix, (int)wcslen(prefix))) continue;
         p+=12;
         unsigned long pid=0;
         int digits=0;
@@ -786,7 +789,7 @@ static void sweep_dead_store_files(void) {
 
 /* Busy returns 3 on purpose (unlike the per-app workers): the job is
    global and idempotent, so polling the in-flight enumeration is correct. */
-int bleed_store_start(void) {
+int bleek_store_start(void) {
     if (bl_store_worker) {
         if (WaitForSingleObject(bl_store_worker, 0) == WAIT_TIMEOUT) return 3;
         CloseHandle(bl_store_worker);
@@ -803,7 +806,7 @@ int bleed_store_start(void) {
     return 3;
 }
 
-int bleed_store_status(void) {
+int bleek_store_status(void) {
     if (!bl_store_worker) return bl_store_result;
     if (WaitForSingleObject(bl_store_worker, 0) == WAIT_TIMEOUT) return 3;
     DWORD code = 0;
@@ -814,14 +817,14 @@ int bleed_store_status(void) {
     return rc;
 }
 
-int bleed_store_path(const wchar_t *out, DWORD cap) {
+int bleek_store_path(const wchar_t *out, DWORD cap) {
     return bl_store_resolve_path(out, cap);
 }
 
-/* Asynchronous Store removal: bleed_store_remove polls IAsyncInfo for up
+/* Asynchronous Store removal: bleek_store_remove polls IAsyncInfo for up
  * to ~120s, which must never run on the UI thread. The worker runs the
  * unchanged synchronous removal (preflight and result codes 1/2/-3/-5/-6
- * preserved); the UI polls bleed_store_remove_status. Start returns 3
+ * preserved); the UI polls bleek_store_remove_status. Start returns 3
  * when the worker launches, -999 when a previous removal is still
  * running, -1 on a bad name, 0 when the thread cannot spawn. */
 typedef struct { wchar_t name[512]; } BlRemoveJob;
@@ -831,12 +834,12 @@ static int bl_remove_result = 0;
 
 static unsigned __stdcall bl_store_remove_worker_fn(void *arg) {
     BlRemoveJob *job = (BlRemoveJob *)arg;
-    int rc = bleed_store_remove(job->name, 1);
+    int rc = bleek_store_remove(job->name, 1);
     free(job);
     return (unsigned)rc;
 }
 
-int bleed_store_remove_start(const wchar_t *package_full_name) {
+int bleek_store_remove_start(const wchar_t *package_full_name) {
     if (!package_full_name || !*package_full_name || wcslen(package_full_name) >= 512) return -1;
     if (bl_remove_worker) {
         if (WaitForSingleObject(bl_remove_worker, 0) == WAIT_TIMEOUT) return -999;
@@ -853,7 +856,7 @@ int bleed_store_remove_start(const wchar_t *package_full_name) {
     return 3;
 }
 
-int bleed_store_remove_status(void) {
+int bleek_store_remove_status(void) {
     if (!bl_remove_worker) return bl_remove_result;
     if (WaitForSingleObject(bl_remove_worker, 0) == WAIT_TIMEOUT) return 3;
     DWORD code = 0;

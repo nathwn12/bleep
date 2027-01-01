@@ -1,6 +1,6 @@
-# bleed UI Design Spec — dense, scan-only desktop
+# bleek UI Design Spec — dense, scan-only desktop
 
-> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleed schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+> **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [1.0.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
 Target: `ui.blood` on `pkg/ui` 0.1.0 (Blood 0.0.25), 1120×720 pt. Benchmark: Geek Uninstaller 1.6.1.201 dense table. Clean-room: no Geek assets or strings.
 
@@ -40,7 +40,7 @@ All `ui.Color.srgb(r,g,b,1.0)`; WCAG 2.x relative-luminance ratios.
 
 | Role | Pt | `FACE_*` | Color |
 | --- | --- | --- | --- |
-| Brand `BLEED` | 22 | `FACE_BOLD` | `UI_BONE` |
+| Brand `BLEEK` | 22 | `FACE_BOLD` | `UI_BONE` |
 | Section / KPI label | 9.5 | `FACE_SEMIBOLD` | `UI_MUTED` |
 | KPI value | 18 | `FACE_BOLD` | `UI_BONE` / `UI_CRIMSON` |
 | Column header | 10 | `FACE_SEMIBOLD` | `UI_MUTED` |
@@ -83,7 +83,7 @@ Add `UiMsg`: `Search{text}`, `RiskFilter{risk}`, `Sort{col}`, `Select{row}`, `Ex
 - **Tier switch:** `SetMode` updates `s.mode` and status (`mode=deep · press SCAN`); never rescans or clears results.
 - **SCAN feedback:** `RunScan` sets `scanning = true`, `status = "SCANNING…"`, `cmds.send(PerformScan)` so one frame paints the busy state; `PerformScan` runs `expand_rules(builtin_rules())` + `run_scan`, stores `s.report`, sets `scanned = true`, `scanning = false`, `selected = 0`.
 - **Chips / tabs / sort:** risk chips affect Findings only; `Tab` preserves `s.query`; column headers cycle `Sort` over name / publisher / version / location with `▲/▼`.
-- **JSON export:** `ExportJson` calls `render_json(report)` + `std.sys.Fs.write_text("bleed-report-$mode.json", body)` in CWD (no file dialog; `run_gui` already needs `std.sys.Fs`), reporting path/error in `s.status`.
+- **JSON export:** `ExportJson` calls `render_json(report)` + `std.sys.Fs.write_text("bleek-report-$mode.json", body)` in CWD (no file dialog; `run_gui` already needs `std.sys.Fs`), reporting path/error in `s.status`.
 - **Keyboard:** `v.key(.Enter, ui.Mods{}, RunScan)`, `v.key(.Escape, ui.Mods{}, Quit)`, `v.key(.Char{ch:102u32}, ui.Mods{ctrl:true}, FocusSearch)` → `cmds.focus(ui.key("search"))`. Escape clears a non-empty query first, else quits. `View.key` matches before native Tab/Enter; if Enter conflicts with the focused field, focus `ui.key("scan")` initially.
 
 ## 7. Gaps vs prototype `ui.blood`

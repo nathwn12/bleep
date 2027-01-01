@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 fn sample_app(n: str, p: str) -> AppEntry {
     AppEntry {
@@ -377,7 +377,7 @@ test "protected roots cover Windows on any drive" {
         assert is_protected("D:\\Windows\\System32\\drivers\\etc\\hosts")
         assert is_protected("E:\\Program Files\\Common Files\\Vendor")
         assert is_protected("D:\\ProgramData\\Microsoft\\Cache")
-        assert !is_protected("Q:\\Software\\TablePlus")
+        assert !is_protected("E:\\Software\\TablePlus")
     }
 }
 
@@ -419,10 +419,10 @@ test "protected roots cover any user documents on another drive" {
 test "normal third-party apps on Q and D are not protected" {
     provide { std.sys.Env.Test } {
         cross_drive_env()
-        assert !is_protected("Q:\\Software\\TablePlus")
+        assert !is_protected("E:\\Software\\TablePlus")
         assert !is_protected("D:\\Games\\Cyberpunk")
         assert !is_protected("E:\\Program Files\\Vendor\\app.exe")
-        assert !is_protected("Q:\\PROJECTS\\bleed\\build")
+        assert !is_protected("C:\\Sample\\bleek\\build")
     }
 }
 
@@ -563,8 +563,8 @@ test "gap run keys include HKCU RunOnce and WOW64 Run" {
 }
 
 test "inventory cache path is a self artifact" {
-    assert is_self_artifact("C:\\Users\\sample\\AppData\\Local\\Bleed\\cache\\inventory.tsv")
-    assert is_self_artifact("C:\\Users\\sample\\AppData\\Local\\Bleed\\cache")
+    assert is_self_artifact("C:\\Users\\sample\\AppData\\Local\\${DISPLAY}\\cache\\inventory.tsv")
+    assert is_self_artifact("C:\\Users\\sample\\AppData\\Local\\${DISPLAY}\\cache")
     assert !is_self_artifact("C:\\Users\\sample\\AppData\\Local\\Foo\\cache\\inventory.tsv")
     assert !is_self_artifact("C:\\Program Files\\Foo\\unins.exe")
 }

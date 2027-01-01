@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 // Main inventory window — native Windows 10/11 Fluent, canonical nathwn palette.
 // Unified designed top bar, aligned 26 pt controls, clean Geek/Revo-style rows.
@@ -376,7 +376,7 @@ pub fn draw_main(s: AppState, mut v: ui.View<UiMsg>) {
     let root = v.style(ui.Style { bg: .Some(VOID), ..ui.Style.plain() })
     // Type-to-find: a focused root captures printable text immediately. The
     // depth window owns its own draw, so typing never reaches this handler
-    // while a depth dialog is open; export uses an owned Bleed panel.
+    // while a depth dialog is open; export uses an owned Bleek panel.
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
         v.on_input(|move e| -> ui.Reply<UiMsg> {
             match e.kind {
@@ -788,8 +788,8 @@ test "live draw_main realizes windowed geometry identical to full layout at 588 
             let virt_rows = ux_count_rows(virt, results, MAX_MAIN_ROWS)
             assert full_rows == MAX_MAIN_ROWS
             assert virt_rows >= 24u64 && virt_rows <= 32u64
-            let want_full = 998u64
-            let want_virt = if dy == 0.0 { 260u64 } else { 292u64 }
+            let want_full = 1000u64
+            let want_virt = if dy == 0.0 { 262u64 } else { 294u64 }
             assert full.node_count() == want_full
             assert virt.node_count() == want_virt
             let (wfirst, wend) = visible_row_window(dy, 675.0, MAX_MAIN_ROWS, ROW_OVERSCAN)
@@ -1256,7 +1256,7 @@ impl ui.App<UiMsg> for UxFindApp {
     }
 }
 
-test "main window has a lean footer search box and shows BLEED plus version pill plus File Action View Help" {
+test "main window has a lean footer search box and shows BLEEK plus version pill plus File Action View Help" {
     let sh = ui.FakeShell {}
     let text = ui.OutlineText {}
     let s = ux_sample_state(20u64)
@@ -1298,6 +1298,24 @@ test "main window has a lean footer search box and shows BLEED plus version pill
     let _ = wide_w.step_outline_with(picked, mut sh, text, ux_layout_draw)
     assert wide_w.rect_of(main.child("detail")) is .Some(_)
     assert !(wide_w.rect_of(main.child("detail-compact")) is .Some(_))
+}
+
+test "View bar exposes the optional auto leftover scan toggle" {
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let bar = ui.key("root").child("main").child("menubar")
+    let on = ux_sample_state(20u64)
+    assert on.auto_depth_scan
+    let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w.prefer(.Instant)
+    let _ = w.step_outline_with(on, mut sh, text, ux_layout_draw)
+    assert w.rect_of(bar.child("auto-scan-toggle")) is .Some(_)
+    let off = ux_sample_state(20u64)
+    off.auto_depth_scan = false
+    let w2 = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+    w2.prefer(.Instant)
+    let _ = w2.step_outline_with(off, mut sh, text, ux_layout_draw)
+    assert w2.rect_of(bar.child("auto-scan-toggle")) is .Some(_)
 }
 
 test "inventory shows Name, Size and Installed On columns only at 588 and 1200 pt" {
@@ -1706,4 +1724,45 @@ test "desktop hides system components until explicitly shown" {
     s.show_components = true
     rebuild_order(mut s)
     assert s.order.len() == 3u64
+}
+
+struct UxAutoScanApp {
+    s: AppState,
+    toggles: u64,
+}
+
+impl ui.App<UiMsg> for UxAutoScanApp {
+    fn draw(a: UxAutoScanApp, mut v: ui.View<UiMsg>) {
+        draw_main(a.s, mut v)
+    }
+    fn on(mut a: UxAutoScanApp, msg: UiMsg, mut cmds: ui.Cmds<UiMsg>) {
+        match msg {
+            UiMsg.AutoDepthToggle => {
+                flip_auto_depth_scan(mut a.s)
+                a.toggles = a.toggles + 1u64
+            }
+            _ => {}
+        }
+    }
+}
+
+test "View menubar exposes a clickable auto leftover scan toggle" {
+    provide { WinNativeSys } {
+        let sh = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let s = ux_sample_state(3u64)
+        let w = ui.Scene.open<UiMsg>(2048, 1200.0, 825.0)
+        w.prefer(.Instant)
+        let app = UxAutoScanApp { s: s, toggles: 0u64 }
+        let _ = w.step(app, mut sh, text)
+        let bar = ui.key("root").child("main").child("menubar")
+        let .Some(btn) = w.rect_of(bar.child("auto-scan-toggle")) else { assert false; return }
+        assert app.s.auto_depth_scan
+        w.input(mut app, ui.Input.Down { x: btn.x + btn.w * 0.5, y: btn.y + btn.h * 0.5 })
+        w.input(mut app, ui.Input.Up { x: btn.x + btn.w * 0.5, y: btn.y + btn.h * 0.5 })
+        assert app.toggles == 1u64
+        assert !app.s.auto_depth_scan
+        assert app.s.status.contains("Auto leftover scan is off")
+        let _ = w.step(app, mut sh, text)
+    }
 }

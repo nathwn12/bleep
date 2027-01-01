@@ -1,11 +1,12 @@
 Package {
-    name: "bleed"
-    version: "0.1.1"
-    entry: "bleed.main"
-    windows: Windows { icon: "assets/bleed.ico", product: "Bleed", description: "Bleed uninstaller" }
+    name: "bleek"
+    version: "1.0.0"
+    entry: "bleek.main"
+    windows: Windows { icon: "assets/bleek.ico", product: "Bleek", description: "Bleek uninstaller" }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: Ffi {
         symbols: [
@@ -42,23 +43,24 @@ Package {
             "GetWindowLongPtrW",
             "SetWindowLongPtrW",
             "SetWindowPos",
-            "bleed_window",
-            "bleed_caption",
-            "bleed_restart_record", "bleed_restart_status", "bleed_vendor_state", "bleed_wait_vendor", "bleed_sleep", "bleed_uninstall", "bleed_uninstall_silent", "bleed_uninstall_quiet", "bleed_portable_remove", "bleed_winget_uninstall", "bleed_undo_tag", "bleed_force", "bleed_resolve_folder", "bleed_purge", "bleed_undo", "bleed_access", "bleed_removed",
-            "bleed_save_path",
-            "bleed_asset",
-            "bleed_panel",
-            "bleed_cache",
-            "bleed_menu",
-            "bleed_msi", "bleed_msi_result", "bleed_wait_msi", "bleed_owned_scan", "bleed_owned_cleanup", "bleed_blockers", "bleed_blockers_report", "bleed_trace_report", "bleed_clean_trace", "bleed_clean_findings", "bleed_new_guid_tag", "bleed_delete_recovery_tag", "bleed_restore_point", "bleed_store_export", "bleed_store_list", "bleed_store_remove", "bleed_store_remove_start", "bleed_store_remove_status", "bleed_store_start", "bleed_store_status", "bleed_store_path", "ShowWindow", "bleed_dir_size", "bleed_pending_reboot", "bleed_services_for", "bleed_tasks_for", "bleed_force_start", "bleed_force_status", "bleed_dscan_start", "bleed_dscan_status", "bleed_purge_start", "bleed_purge_status", "bleed_uninstall_start", "bleed_uninstall_status", "bleed_uninstall_cancel", "GetExitCodeProcess", "GetExitCodeThread", "GetModuleFileNameW",
-            "bleed_schedule_delete",
-            "bleed_logical_processors", "bleed_total_phys_mb",
-            "bleed_desktop_dir",
-            "bleed_pref",
-            "bleed_preference",
-            "bleed_dscan_cancel",
+            "bleek_window",
+            "bleek_supported_os",
+            "bleek_caption",
+            "bleek_restart_record", "bleek_restart_status", "bleek_vendor_state", "bleek_wait_vendor", "bleek_sleep", "bleek_uninstall", "bleek_uninstall_silent", "bleek_uninstall_quiet", "bleek_portable_remove", "bleek_winget_uninstall", "bleek_undo_tag", "bleek_force", "bleek_resolve_folder", "bleek_purge", "bleek_undo", "bleek_access", "bleek_removed",
+            "bleek_save_path",
+            "bleek_asset",
+            "bleek_panel",
+            "bleek_cache",
+            "bleek_menu",
+            "bleek_msi", "bleek_msi_result", "bleek_wait_msi", "bleek_owned_scan", "bleek_owned_cleanup", "bleek_blockers", "bleek_blockers_report", "bleek_trace_report", "bleek_clean_trace", "bleek_clean_findings", "bleek_new_guid_tag", "bleek_delete_recovery_tag", "bleek_restore_point", "bleek_store_export", "bleek_store_list", "bleek_store_remove", "bleek_store_remove_start", "bleek_store_remove_status", "bleek_store_start", "bleek_store_status", "bleek_store_path", "ShowWindow", "bleek_dir_size", "bleek_pending_reboot", "bleek_services_for", "bleek_tasks_for", "bleek_force_start", "bleek_force_status", "bleek_dscan_start", "bleek_dscan_status", "bleek_purge_start", "bleek_purge_status", "bleek_uninstall_start", "bleek_uninstall_status", "bleek_uninstall_cancel", "GetExitCodeProcess", "GetExitCodeThread", "GetModuleFileNameW",
+            "bleek_schedule_delete",
+            "bleek_logical_processors", "bleek_total_phys_mb",
+            "bleek_desktop_dir",
+            "bleek_pref",
+            "bleek_preference",
+            "bleek_dscan_cancel",
             "MoveFileExW",
-            "bleed_registry", "bleed_folder",
+            "bleek_registry", "bleek_folder",
             "GetActiveWindow",
             "GetCursorPos",
             "IsWindow",
@@ -74,7 +76,7 @@ Package {
             "DeleteObject"
         ]
         windows: Link {
-            c_sources: ["caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c"]
+            c_sources: ["osguard.c", "caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c"]
             libs: ["libvcruntime.lib", "wintrust.lib", "crypt32.lib", "ole32.lib", "uuid.lib", "comctl32.lib", "kernel32.lib", "advapi32.lib", "shlwapi.lib", "oleaut32.lib", "taskschd.lib", "srclient.lib", "runtimeobject.lib", "msi.lib", "user32.lib", "dwmapi.lib", "gdi32.lib", "shell32.lib"]
         }
     }

@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 const W32_MAX_FINDINGS: u64 = 4000
 const W32_APP_MAX_FINDINGS: u64 = 200
@@ -170,13 +170,15 @@ pub fn candidate_exe_names(app: AppEntry) -> Vec<str> {
     out
 }
 
-/// True for bleed's own recovery record, quarantine folder, or declared
+/// True for bleek's own recovery record, quarantine folder, or declared
 /// inventory cache (see cleanup.c and the cache block below).
 pub fn is_self_artifact(path: str) -> bool {
     let p = norm_path(path).lower()
-    if p.contains("\\software\\bleed\\") || p.ends_with("\\software\\bleed") { return true }
-    if p.contains(".bleed-") { return true }
-    if p.contains("\\bleed\\cache\\") || p.ends_with("\\bleed\\cache") { return true }
+    let key = REG_ROOT.lower()
+    let brand = NAME.lower()
+    if p.contains("\\${key}") || p.ends_with("\\${REG_KEY}".lower()) { return true }
+    if p.contains(".${brand}") { return true }
+    if p.contains("\\${brand}\\cache\\") || p.ends_with("\\${brand}\\cache") { return true }
     false
 }
 
@@ -817,7 +819,7 @@ fn finish_arp_scan(move apps: Vec<AppEntry>, guids: Vec<str>, products: [(str, s
 }
 
 /// Legacy inventory-cache cleanup. Builds before the cache removal wrote
-/// %LOCALAPPDATA%\Bleed\cache\inventory.tsv. Warm reuse measured slower
+/// %LOCALAPPDATA%\Bleek\cache\inventory.tsv. Warm reuse measured slower
 /// than the live parallel ARP reads on the reference machine (cache
 /// load/parse overhead exceeds the saved registry value reads), so the
 /// cache is gone; a stale file from an older build is deleted here instead
@@ -826,7 +828,7 @@ fn cache_dir() -> str needs { WinRegSys } {
     let base = env_var("LOCALAPPDATA").unwrap_or("")
     if base.len() < 3u64 { return "" }
     let root = norm_path(base.clone())
-    if root.ends_with("\\") { "${root}Bleed\\cache" } else { "$root\\Bleed\\cache" }
+    if root.ends_with("\\") { "${root}${DISPLAY}\\cache" } else { "$root\\${DISPLAY}\\cache" }
 }
 
 fn sweep_legacy_cache() needs { WinRegSys, WinNativeSys, std.sys.Fs } {
@@ -867,7 +869,7 @@ fn arp_slice_entries(slice: ArpSlice) -> Vec<Option<AppEntry>> needs { WinRegSys
 }
 
 /// Auto-scaled ARP scan (owner P0): worker count derives from GetSystemInfo
-/// logical processors (clamp(cores-1, 1, 32), BLEED_WORKERS overrides), cache
+/// logical processors (clamp(cores-1, 1, 32), ${NAME.upper()}_WORKERS overrides), cache
 /// bounds from physical RAM, and slice sizes from measured first-slice
 /// throughput (items/sec x 4ms target slice latency, clamped). A measured
 /// first slice runs sequentially, the remainder runs order-preserving parallel
@@ -1783,7 +1785,7 @@ pub fn universal_app_scan(app: AppEntry, rules: Vec<Rule>) -> ScanReport needs {
         }
     }
 
-    // User files in Desktop/Downloads/Documents are never bleed claims:
+    // User files in Desktop/Downloads/Documents are never bleek claims:
     // loose installers there belong to the user, not to this app's
     // leftover footprint. No filename-token claims on user dirs.
 
@@ -1975,17 +1977,17 @@ test "scan_unfinished_names checks removed name list and skips protected paths" 
 
 test "self recovery and quarantine artifacts are never findings" {
     provide { std.sys.SystemEnv, WinNativeSys, WinRegSys } {
-    assert is_self_artifact("HKLM\\SOFTWARE\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
-    assert is_self_artifact("HKCU\\Software\\Bleed")
-    assert is_self_artifact("C:\\Program Files\\TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
+    assert is_self_artifact("HKLM\\${REG_KEY}\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
+    assert is_self_artifact("HKCU\\${REG_KEY}")
+    assert is_self_artifact("C:\\Program Files\\TablePlus.bleek-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}")
     assert !is_self_artifact("HKCU\\Software\\TablePlus\\WinSparkle")
     assert !is_self_artifact("C:\\Users\\sample\\AppData\\Local\\TablePlus\\Cache")
     let ctx = ScanCtx.new()
-    assert !push_finding_c(mut ctx, "x", FindingKind.Registry, "HKLM\\SOFTWARE\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}", "ev", Risk.Moderate, Confidence.Likely)
-    assert !push_finding_c(mut ctx, "x", FindingKind.InstallDir, "C:\\Program Files\\TablePlus.bleed-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}", "ev", Risk.Moderate, Confidence.Possible)
+    assert !push_finding_c(mut ctx, "x", FindingKind.Registry, "HKLM\\${REG_KEY}\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}", "ev", Risk.Moderate, Confidence.Likely)
+    assert !push_finding_c(mut ctx, "x", FindingKind.InstallDir, "C:\\Program Files\\TablePlus.bleek-{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}", "ev", Risk.Moderate, Confidence.Possible)
     assert ctx.findings.len() == 0
     let items: Vec<Finding> = [
-        universal_sample_finding("Bleed", FindingKind.Registry, "HKLM\\SOFTWARE\\Bleed\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}"),
+        universal_sample_finding(DISPLAY, FindingKind.Registry, "HKLM\\${REG_KEY}\\Recovery\\{05D2158D-A2D5-4044-B6ED-DD338AB1ECD0}"),
         universal_sample_finding("TablePlus", FindingKind.Registry, "HKCU\\Software\\TablePlus\\WinSparkle"),
     ]
     let out = dedup_findings(items)
@@ -2056,7 +2058,7 @@ test "protected snapshot matches per-call evaluation" {
             "E:\\Users\\bob\\AppData\\Local\\Foo",
             "\\?\\E:\\Users\\bob\\Documents\\secret.txt",
             "E:/Users/bob/Documents/secret.txt",
-            "Q:\\Software\\TablePlus",
+            "E:\\Software\\TablePlus",
             "C:\\x",
         ]
         for p in paths {
@@ -2066,7 +2068,7 @@ test "protected snapshot matches per-call evaluation" {
         assert is_protected_with("E:\\Users\\bob\\Documents\\a.txt", roots)
         assert is_protected_with("E:\\Users\\alice\\Desktop\\b.txt", roots)
         assert !is_protected_with("E:\\Users\\bob\\AppData\\Local\\Foo", roots)
-        assert !is_protected_with("Q:\\Software\\TablePlus", roots)
+        assert !is_protected_with("E:\\Software\\TablePlus", roots)
     }
 }
 

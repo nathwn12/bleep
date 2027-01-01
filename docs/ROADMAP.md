@@ -1,12 +1,12 @@
 # Roadmap
 
-## 0.1.1 · Private release
+## 1.0.0 · Bleek candidate
 
-Bleed targets Windows 10/11 x64. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
+Bleek targets Windows 10/11 x64 and ships as both a portable edition (`bleek.exe` + `bleek-cli.exe`) and an installer edition (`bleek-setup-1.0.0.exe` built from `installer/bleek.iss`, including `generated/installer.inc.iss`). All identity and version values are generated from `bleek.conf` by `sync-config.ps1`. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
 
 - **Inventory:** Search, sort and filter desktop registrations. Desktop apps include Microsoft by default; use **View → Hide Microsoft apps** to exclude them, and **View → Microsoft Store apps** to load Store packages asynchronously on demand.
-- **Removal:** Use registered uninstallers, review a batch queue or quarantine an eligible installation. [Removal safeguards](UNINSTALLERS.md) describe the limits of each path.
-- **Review:** In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleed schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
+- **Removal:** Use registered uninstallers, review a batch queue, or use multi-select GUI **Force Removal** / CLI `--force-batch` for eligible installations. [Removal safeguards](UNINSTALLERS.md) describe the limits of each path.
+- **Review:** In the findings footer, **Delete selected (N)** sits beside **Close**. N counts checked items and requires explicit confirmation; optional auto in-depth leftover scanning is offered on removal and on installer uninstall. Bleek schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 - **Scanning:** Keep discovery bounded and enforce protected paths for built-in and [external rules](RULE-SCHEMA.md).
 
 ## Research candidates
@@ -16,7 +16,7 @@ These ideas have no committed release date. External benchmarks describe other t
 - NTFS MFT and USN change journal indexing for fast full-disk candidate lookup: `mftree` reports ~3.5M MFT records in ~1.7s ([mftree](https://github.com/winox-tools/mftree)); BuildXL demonstrates incremental journal consumption ([BuildXL `InProcChangeJournalAccessor.cs`](https://github.com/microsoft/BuildXL/blob/main/Public/Src/Utilities/Storage/ChangeJournalService/InProcChangeJournalAccessor.cs)).
 - Broader surfaces: Prefetch, `Installer\UserData` product/folder traces, Steam/Oculus discovery, and bounded Program Files heuristics with a `>40` EXE rejection cap ([BCU](https://github.com/BCUninstaller/Bulk-Crap-Uninstaller), [C Cleaner Plus](https://github.com/Kiowx/c_cleaner_plus)).
 - Rule-pack manifest with SHA-256 digests and optional PGP signatures; trusted-pack verification before load ([Tron](https://github.com/bmrf/tron/blob/master/README.md), [BleachBit](https://docs.bleachbit.org/cml/cleanerml)).
-- Richer rule language: `ExcludeKey`-style exclusions, `Warning` strings, `RECURSE`/`REMOVESELF` semantics inspired by Winapp2.ini ([Winapp2](https://github.com/MoscaDotTo/Winapp2)) — must remain a superset of the 0.1.0 `Rule` schema.
+- Richer rule language: `ExcludeKey`-style exclusions, `Warning` strings, `RECURSE`/`REMOVESELF` semantics inspired by Winapp2.ini ([Winapp2](https://github.com/MoscaDotTo/Winapp2)) — must remain a superset of the current `Rule` schema.
 
 ## Longer-term ideas
 

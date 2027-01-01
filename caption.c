@@ -17,6 +17,7 @@ static POINT context_origin;
 static HWND context_hwnd;
 static POINT context_screen;
 static DWORD context_tick;
+#include "identity.h"
 #include "menus.h"
 #include "panels.h"
 
@@ -51,23 +52,23 @@ static void caption_refresh_geo(HWND w) {
     g->zoomed = IsZoomed(w);
 }
 
-// Main-window HWND registered by bleed_caption(menus=1) (see ui.blood
+// Main-window HWND registered by bleek_caption(menus=1) (see ui.blood
 // ChromeInit). The current Blood title is derived from theme.blood
 // VERSION on the Blood side, so this file must not carry a second copy
 // of the version string; identity comes from this registration.
-static HWND bleed_main_hwnd;
+static HWND bleek_main_hwnd;
 
 static BOOL is_main_window(HWND w) {
-    if (bleed_main_hwnd && w == bleed_main_hwnd) return TRUE;
+    if (bleek_main_hwnd && w == bleek_main_hwnd) return TRUE;
     wchar_t title[64];
     int n = GetWindowTextW(w, title, ARRAYSIZE(title));
     // Legacy pre-Blood title only; the current title is recognized via
-    // the bleed_main_hwnd registration above.
-    return n > 0 && _wcsicmp(title, L"bleed - Installed Programs") == 0;
+    // the bleek_main_hwnd registration above.
+    return n > 0 && _wcsicmp(title, BLEEK_DISPLAY_W L" - Installed Programs") == 0;
 }
 
 static HWND find_main_window(void) {
-    if (bleed_main_hwnd && IsWindow(bleed_main_hwnd)) return bleed_main_hwnd;
+    if (bleek_main_hwnd && IsWindow(bleek_main_hwnd)) return bleek_main_hwnd;
     HWND w = NULL;
     while ((w = FindWindowExW(NULL, w, L"BloodUiWindowClass", NULL))) {
         if (GetWindowThreadProcessId(w, NULL) == GetCurrentThreadId() &&
@@ -146,11 +147,11 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
         // through the single window-wide binding in draw_main (ui_main.blood).
         // A hover-gated per-row F10 binding collided on KeyBind.id across rows
         // and silently dropped or misrouted right-clicks.
-        // NOTE: no direct bleed_menu() shortcut here. The Blood Menu{5} handler
+        // NOTE: no direct bleek_menu() shortcut here. The Blood Menu{5} handler
         // (ui.blood) is the only place that knows the live selection and builds
-        // the state mask (selected / install-location / filters) bleed_menu
+        // the state mask (selected / install-location / filters) bleek_menu
         // needs to grey Uninstall/Force Removal/Installation Folder correctly;
-        // calling bleed_menu from C would show the popup for a stale selection
+        // calling bleek_menu from C would show the popup for a stale selection
         // with a guessed mask. The synthetic F10 leg is therefore the correct
         // bridge ("same thread queue the shell/Blood actually reads").
         SetFocus(w);
@@ -176,8 +177,8 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
     if (msg == WM_NCDESTROY) {
         caption_geo *g = caption_geo_for(w, 0);
         if (g) g->hwnd = NULL;
-        if (w == bleed_main_hwnd) bleed_main_hwnd = NULL;
-        RemovePropW(w,L"Bleed.Centered");
+        if (w == bleek_main_hwnd) bleek_main_hwnd = NULL;
+        RemovePropW(w,BLEEK_DISPLAY_W L".Centered");
         RemoveWindowSubclass(w, caption_proc, id);
     }
     LRESULT hit = DefSubclassProc(w, msg, wp, lp);
@@ -201,7 +202,7 @@ static LRESULT CALLBACK caption_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp,
     return hit;
 }
 
-uint64_t bleed_window(const wchar_t *title) {
+uint64_t bleek_window(const wchar_t *title) {
     HWND w = NULL;
     while ((w = FindWindowExW(NULL, w, L"BloodUiWindowClass", title))) {
         if (GetWindowThreadProcessId(w, NULL) == GetCurrentThreadId())
@@ -238,10 +239,10 @@ static void center_window(HWND w, BOOL main) {
     }
 }
 
-int bleed_caption(uint64_t hwnd, int height, int buttons, int menus) {
+int bleek_caption(uint64_t hwnd, int height, int buttons, int menus) {
     HWND w = (HWND)(uintptr_t)hwnd;
     if (!w || !IsWindow(w)) return 0;
-    if (menus) bleed_main_hwnd = w;
+    if (menus) bleek_main_hwnd = w;
     DWORD color = RGB(70,52,59);
     DwmSetWindowAttribute(w,34,&color,sizeof(color));
     // SetWindowSubclass with the same (proc,id) replaces the ref data instead
@@ -251,9 +252,9 @@ int bleed_caption(uint64_t hwnd, int height, int buttons, int menus) {
     // believe a subclass that was never installed.
     if (!SetWindowSubclass(w,caption_proc,1,(DWORD_PTR)MAKELONG(height,buttons) | ((DWORD_PTR)menus << 32)))
         return 0;
-    if (!GetPropW(w,L"Bleed.Centered")) {
+    if (!GetPropW(w,BLEEK_DISPLAY_W L".Centered")) {
         center_window(w,menus);
-        SetPropW(w,L"Bleed.Centered",(HANDLE)1);
+        SetPropW(w,BLEEK_DISPLAY_W L".Centered",(HANDLE)1);
     }
     // Seed cached geometry now: the fast WM_NCHITTEST path needs a valid dpi
     // before the first WINDOWPOSCHANGED/SIZE, else it falls back silently.
@@ -264,7 +265,7 @@ int bleed_caption(uint64_t hwnd, int height, int buttons, int menus) {
 #include <objbase.h>
 #include <stdlib.h>
 static const unsigned char brand_icon[]={
-#embed "assets/bleed.ico"
+#include "icon_embed.h"
 };
 static const unsigned char brand_font[]={
 #embed "assets/fonts/Cinzel-Bold.ttf"
@@ -279,18 +280,18 @@ static void release_assets(void) {
 }
 
 // Dead-process asset sweep (run once, before this process creates its own
-// temps): bleed-<pid>-*.ico/ttf files whose owner pid is gone, plus legacy
-// bleed-{GUID}.* orphans, are deleted. Live processes and our own assets
+// temps): bleek-<pid>-*.ico/ttf files whose owner pid is gone, plus legacy
+// bleek-{GUID}.* orphans, are deleted. Live processes and our own assets
 // are never touched; a crash therefore leaves at most two files that the
 // next launch reclaims instead of accumulating forever. The third pattern
-// covers depth-scan request/response temps (bleed-dscan-<pid>-*.tsv), whose
+// covers depth-scan request/response temps (bleek-dscan-<pid>-*.tsv), whose
 // creator pid is the killed GUI: a kill mid-scan strands the pair until this
 // sweep reclaims them on the next launch.
 static void sweep_dead_assets(void) {
     wchar_t dir[MAX_PATH];
     DWORD n=GetTempPathW(MAX_PATH,dir);
     if (!n || n+16>=MAX_PATH) return;
-    const wchar_t *prefixes[3]={L"bleed-",L"bleed-",L"bleed-dscan-"};
+    const wchar_t *prefixes[3]={BLEEK_NAME_W L"-",BLEEK_NAME_W L"-",BLEEK_NAME_W L"-dscan-"};
     const wchar_t *exts[3]={L"ico",L"ttf",L"tsv"};
     DWORD self=GetCurrentProcessId();
     for (int e=0;e<3;e++) {
@@ -332,7 +333,7 @@ static void sweep_dead_assets(void) {
     }
 }
 
-int bleed_asset(int font, wchar_t *path, uint32_t capacity) {
+int bleek_asset(int font, wchar_t *path, uint32_t capacity) {
     int i=!!font;
     if (!assets_swept) { assets_swept=1; sweep_dead_assets(); }
     if (!*assets[i]) {
@@ -341,7 +342,7 @@ int bleed_asset(int font, wchar_t *path, uint32_t capacity) {
         wchar_t dir[MAX_PATH],file[MAX_PATH];
         DWORD n=GetTempPathW(MAX_PATH,dir);
         if (!data || !size || !n || n+50>=MAX_PATH) return 0;
-        swprintf(file,MAX_PATH,L"%lsbleed-%lu-%ls.%ls",dir,(unsigned long)GetCurrentProcessId(),i?L"font":L"icon",i?L"ttf":L"ico");
+        swprintf(file,MAX_PATH,L"%ls" BLEEK_NAME_W L"-%lu-%ls.%ls",dir,(unsigned long)GetCurrentProcessId(),i?L"font":L"icon",i?L"ttf":L"ico");
         HANDLE h=CreateFileW(file,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_TEMPORARY,NULL);
         if (h==INVALID_HANDLE_VALUE) {
             // Stale same-pid leftover from a dead process that held this
@@ -362,12 +363,12 @@ int bleed_asset(int font, wchar_t *path, uint32_t capacity) {
 #include <shlobj.h>
 #include <msi.h>
 
-int bleed_pref(const wchar_t *key, int value, int fallback) {
+int bleek_pref(const wchar_t *key, int value, int fallback) {
     if (!key || !*key || wcschr(key, L'=') || wcschr(key, L'[') || wcschr(key, L']')) return -1;
     wchar_t path[MAX_PATH];
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, path)) ||
         wcslen(path) + 24 >= MAX_PATH) return -1;
-    wcscat_s(path, MAX_PATH, L"\\Bleed");
+    wcscat_s(path, MAX_PATH, L"\\" BLEEK_DISPLAY_W);
     DWORD dir_attr = GetFileAttributesW(path);
     if (dir_attr != INVALID_FILE_ATTRIBUTES && (dir_attr & FILE_ATTRIBUTE_REPARSE_POINT)) return -1;
     if (value >= 0 && !CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
@@ -383,11 +384,11 @@ int bleed_pref(const wchar_t *key, int value, int fallback) {
     return WritePrivateProfileStringW(L"Inventory", key, num, path) ? value : -1;
 }
 
-int bleed_preference(int value) {
+int bleek_preference(int value) {
     wchar_t path[MAX_PATH];
     if (FAILED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, path)) ||
         wcslen(path) + 24 >= MAX_PATH) return -1;
-    wcscat_s(path, MAX_PATH, L"\\Bleed");
+    wcscat_s(path, MAX_PATH, L"\\" BLEEK_DISPLAY_W);
     DWORD dir_attr = GetFileAttributesW(path);
     if (dir_attr != INVALID_FILE_ATTRIBUTES && (dir_attr & FILE_ATTRIBUTE_REPARSE_POINT)) return -1;
     if (value >= 0 && !CreateDirectoryW(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
@@ -398,7 +399,7 @@ int bleed_preference(int value) {
 }
 
 // Only inspect values from a single ARP registration. Never follow a command or expand its arguments.
-int bleed_registry(uint64_t hwnd, const wchar_t *source) {
+int bleek_registry(uint64_t hwnd, const wchar_t *source) {
     HWND owner=(HWND)(uintptr_t)hwnd;
     const wchar_t *paths[] = {
         L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\",
@@ -415,7 +416,7 @@ int bleed_registry(uint64_t hwnd, const wchar_t *source) {
             RegOpenKeyExW(root,source+5,0,KEY_QUERY_VALUE|KEY_WOW64_64KEY,&key);
         break;
     }
-    if (!key) return bleed_panel(owner,L"Registry entry",L"This program has no readable uninstall key. See Program properties for its registration identifier.");
+    if (!key) return bleek_panel(owner,L"Registry entry",L"This program has no readable uninstall key. See Program properties for its registration identifier.");
     const wchar_t *fields[]={L"DisplayName",L"Publisher",L"DisplayVersion",L"InstallDate",
         L"EstimatedSize",L"InstallLocation",L"InstallSource",L"DisplayIcon",L"WindowsInstaller",
         L"UninstallString",L"QuietUninstallString",L"URLInfoAbout",L"HelpLink"};
@@ -437,12 +438,12 @@ int bleed_registry(uint64_t hwnd, const wchar_t *source) {
         swprintf_s(text+at,65536-at,L"\n%ls:\t%ls",fields[i],value);
     }
     RegCloseKey(key);
-    int result=bleed_panel(owner,L"Registry entry",text);
+    int result=bleek_panel(owner,L"Registry entry",text);
     free(text);
     return result;
 }
 
-int bleed_folder(uint64_t hwnd, const wchar_t *path) {
+int bleek_folder(uint64_t hwnd, const wchar_t *path) {
     if (!path || !path[0] || path[1]!=L':' || path[2]!=L'\\' ||
         wcslen(path)>32000 || wcspbrk(path,L"*?")) return 0;
     wchar_t *text=calloc(65536,sizeof(wchar_t));
@@ -468,7 +469,7 @@ int bleed_folder(uint64_t hwnd, const wchar_t *path) {
         FindClose(h);
         if (!shown) wcscat_s(text,65536,L"\nEmpty folder");
     }
-    int result=bleed_panel((HWND)(uintptr_t)hwnd,L"Installation folder",text);
+    int result=bleek_panel((HWND)(uintptr_t)hwnd,L"Installation folder",text);
     free(text);
     return result;
 }
@@ -500,13 +501,13 @@ static int msi_finish(void) {
     return rc==ERROR_SUCCESS ? 1 : -(int)rc;
 }
 
-int bleed_msi_result(void) {
+int bleek_msi_result(void) {
     if (!msi_worker) return 0;
     if (WaitForSingleObject(msi_worker,0)==WAIT_TIMEOUT) return 3;
     return msi_finish();
 }
 
-int bleed_wait_msi(DWORD ms) {
+int bleek_wait_msi(DWORD ms) {
     if (!msi_worker) return 0;
     if (WaitForSingleObject(msi_worker,ms)==WAIT_TIMEOUT) return 3;
     return msi_finish();
@@ -522,7 +523,7 @@ static int start_product(const wchar_t *code,const wchar_t *expected,int launch,
     if (!launch) return 1;
     if (msi_worker) {
         // Never block the UI caller on a previous MSI worker: report
-        // busy (-999) immediately; the caller polls bleed_msi_result.
+        // busy (-999) immediately; the caller polls bleek_msi_result.
         if (WaitForSingleObject(msi_worker,0)==WAIT_TIMEOUT) return -999;
         CloseHandle(msi_worker);
         msi_worker=NULL;
@@ -532,6 +533,6 @@ static int start_product(const wchar_t *code,const wchar_t *expected,int launch,
     msi_worker=(HANDLE)_beginthreadex(NULL,0,uninstall_product,NULL,0,NULL);
     return msi_worker ? 3 : 0;
 }
-int bleed_msi(uint64_t hwnd,const wchar_t *code,const wchar_t *expected,int launch) {
+int bleek_msi(uint64_t hwnd,const wchar_t *code,const wchar_t *expected,int launch) {
     return start_product(code,expected,launch,INSTALLUILEVEL_NONE);
 }

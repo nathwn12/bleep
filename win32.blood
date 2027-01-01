@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 pub const HKEY_CLASSES_ROOT: u64 = 0x80000000
 pub const HKEY_CURRENT_USER: u64 = 0x80000001
@@ -43,9 +43,9 @@ pub shareable extern service WinRegSys {
     fn lstrlen_w(@ptr s: [u16]) -> std.ffi.CSize = "lstrlenW"
     // Auto-scale inputs are declared here (not on WinNativeSys) because every
     // scan path already requires this shareable service; implementations are
-    // bleed_logical_processors / bleed_total_phys_mb in cleanup.c.
-    fn logical_processors() -> u32 = "bleed_logical_processors"
-    fn total_phys_mb() -> u64 = "bleed_total_phys_mb"
+    // bleek_logical_processors / bleek_total_phys_mb in cleanup.c.
+    fn logical_processors() -> u32 = "bleek_logical_processors"
+    fn total_phys_mb() -> u64 = "bleek_total_phys_mb"
 }
 
 pub fn wide(s: str) -> Vec<u16> {
@@ -214,7 +214,7 @@ pub fn msi_product_guids() -> Vec<str> needs { WinRegSys } {
 
 /// Pure auto-scale derivation: workers = clamp(cores - 1, 1, 32) so the
 /// calling thread never oversubscribes; a 1-core host runs the identical
-/// sequential path. `override` (0 = auto) is the BLEED_WORKERS knob (1..32)
+/// sequential path. `override` (0 = auto) is the ${NAME.upper()}_WORKERS knob (1..32)
 /// used for forced-1 perf A/B proof.
 pub fn autoscale_workers_for(cores: u64, override: u64) -> u64 {
     if override >= 1u64 && override <= 32u64 { return override }
@@ -245,7 +245,7 @@ pub fn autoscale_chunk_for(first_items: u64, elapsed_ms: u64, target_ms: u64) ->
     chunk
 }
 
-/// BLEED_WORKERS override parse: decimal 1..32, anything else is 0 (auto).
+/// ${NAME.upper()}_WORKERS override parse: decimal 1..32, anything else is 0 (auto).
 pub fn parse_workers_override(s: str) -> u64 {
     let t = s.trim()
     if t.len() == 0u64 || t.len() > 2u64 { return 0 }
@@ -262,7 +262,7 @@ pub fn parse_workers_override(s: str) -> u64 {
 
 /// Auto worker count for this machine (GetSystemInfo logical processors).
 pub fn autoscale_workers() -> u64 needs { WinRegSys } {
-    let ov = parse_workers_override(env_var("BLEED_WORKERS").unwrap_or(""))
+    let ov = parse_workers_override(env_var("${NAME.upper()}_WORKERS").unwrap_or(""))
     if ov > 0u64 { return ov }
     if !std.os.windows() { return 1 }
     autoscale_workers_for(WinRegSys.logical_processors().to_u64(), 0)

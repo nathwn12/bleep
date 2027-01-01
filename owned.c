@@ -1,7 +1,7 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0600
+#define _WIN32_WINNT 0x0A00
 #endif
 #include <windows.h>
 #include <shlobj.h>
@@ -11,6 +11,8 @@
 #include <wchar.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "identity.h"
 
 // Ownership-verified leftover cleanup for an already deregistered application.
 // apply == 1 is the caller's pre-confirmed token; this file never shows UI.
@@ -411,10 +413,10 @@ static const wchar_t *kind_name(int kind) {
 }
 
 // Empty-parent sweep (Law 9 creation policy): once the Owned manifest is
-// gone, remove Software\Bleed\Recovery and Software\Bleed when empty.
+// gone, remove Software\Bleek\Recovery and Software\Bleek when empty.
 static void sweep_owned_parents(void) {
-    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Bleed\\Recovery");
-    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Bleed");
+    RegDeleteKeyW(HKEY_CURRENT_USER, BLEEK_RECOVERY_KEY_W);
+    RegDeleteKeyW(HKEY_CURRENT_USER, BLEEK_REG_KEY_W);
 }
 
 // Recovery manifest is written before the first deletion so a partial failure
@@ -424,14 +426,14 @@ static int manifest_create(const wchar_t *name, const wchar_t *install_dir,
     GUID id;
     wchar_t guid[40];
     if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(&id, guid, 40)) return 0;
-    if (swprintf(subkey, cap, L"Software\\Bleed\\Recovery\\Owned-%ls", guid) < 0) return 0;
+    if (swprintf(subkey, cap, BLEEK_RECOVERY_KEY_W L"\\Owned-%ls", guid) < 0) return 0;
     HKEY key;
     DWORD disp;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey, 0, NULL, 0,
                         KEY_READ | KEY_WRITE, NULL, &key, &disp)) return 0;
     if (disp != REG_CREATED_NEW_KEY) { RegCloseKey(key); return 0; }
-    int ok = set_sz(key, L"BleedOriginalName", name) &&
-             set_sz(key, L"BleedOriginalInstallDir", install_dir) &&
+    int ok = set_sz(key, L"BleekOriginalName", name) &&
+             set_sz(key, L"BleekOriginalInstallDir", install_dir) &&
              set_dword(key, L"Count", (DWORD)list->count);
     for (int i = 0; ok && i < list->count; i++) {
         wchar_t vname[32], kname[32];
@@ -465,7 +467,7 @@ static int recycle_one(const wchar_t *path) {
            GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
-int bleed_owned_scan(const wchar_t *name, const wchar_t *install_dir, int apply) {
+int bleek_owned_scan(const wchar_t *name, const wchar_t *install_dir, int apply) {
     wchar_t install[MAX_PATH];
     if (!valid_name(name) || !clean_absolute(install_dir, install, MAX_PATH) ||
         protected_dir(install) || (apply != 0 && apply != 1)) return -1;
@@ -537,6 +539,6 @@ int bleed_owned_scan(const wchar_t *name, const wchar_t *install_dir, int apply)
 }
 
 // Pre-confirmed entry point: caller obtains confirmation before calling.
-int bleed_owned_cleanup(const wchar_t *name, const wchar_t *install_dir) {
-    return bleed_owned_scan(name, install_dir, 1);
+int bleek_owned_cleanup(const wchar_t *name, const wchar_t *install_dir) {
+    return bleek_owned_scan(name, install_dir, 1);
 }

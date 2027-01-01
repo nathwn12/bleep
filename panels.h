@@ -2,6 +2,7 @@
 #include <richedit.h>
 #include <limits.h>
 #include <shlobj.h>
+#include "identity.h"
 
 typedef struct {
     HWND body, close, cancel, yes;
@@ -191,7 +192,7 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL,MAKEINTRESOURCEW(32512));
     wc.lpfnWndProc = panel_proc;
-    wc.lpszClassName = L"Bleed.DetailPanel";
+    wc.lpszClassName = BLEEK_DISPLAY_W L".DetailPanel";
     if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return dest ? -1 : 0;
     MONITORINFO mi = {0};
     mi.cbSize = sizeof(mi);
@@ -199,7 +200,7 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     RECT a = mi.rcWork, r = a;
     if (owner && !IsIconic(owner)) GetWindowRect(owner,&r);
     UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
-    BOOL about = !confirm && title && !wcscmp(title,L"About Bleed");
+    BOOL about = !confirm && title && !wcscmp(title,L"About " BLEEK_DISPLAY_W);
     int width = min(a.right-a.left,MulDiv(about ? 476 : confirm==1 ? 480 : 732,dpi,96));
     int height = min(a.bottom-a.top,MulDiv(about ? 350 : confirm ? 260 : 522,dpi,96));
     int x = max(a.left,min(a.right-width,(r.left+r.right-width)/2));
@@ -207,7 +208,7 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     HMODULE rich = LoadLibraryExW(L"Msftedit.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!rich) return dest ? -1 : 0;
     panel_state p = {0};
-    p.title = title ? title : L"Bleed";
+    p.title = title ? title : BLEEK_DISPLAY_W;
     p.confirm = confirm;
     HWND w = CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,p.title,
         WS_POPUP|WS_CLIPCHILDREN,x,y,width,height,owner,NULL,wc.hInstance,&p);
@@ -294,11 +295,11 @@ static int panel_run(HWND owner,const wchar_t *title,const wchar_t *text,int con
     return result==1;
 }
 
-int bleed_panel(HWND owner,const wchar_t *title,const wchar_t *text) {
+int bleek_panel(HWND owner,const wchar_t *title,const wchar_t *text) {
     return panel_run(owner,title,text,0,NULL,0);
 }
 
-int bleed_confirm(HWND owner,const wchar_t *title,const wchar_t *text) {
+int bleek_confirm(HWND owner,const wchar_t *title,const wchar_t *text) {
     return panel_run(owner,title,text,1,NULL,0)==1;
 }
 
@@ -334,7 +335,7 @@ static int panel_destination(wchar_t *s) {
     return (attr & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_REPARSE_POINT)) ? -1 : 1;
 }
 
-int bleed_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
+int bleek_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
     HWND owner = (HWND)(uintptr_t)hwnd;
     if (!path || !capacity || capacity>INT_MAX || !wmemchr(path,0,capacity)) return -1;
     wchar_t docs[MAX_PATH];
@@ -342,7 +343,7 @@ int bleed_save_path(uint64_t hwnd,wchar_t *path,uint32_t capacity) {
     const wchar_t *name = wcsrchr(path,L'\\');
     name = name ? name+1 : path;
     if (!docs[0]) return -1;
-    if (!*name) name=L"Bleed.json";
+    if (!*name) name=BLEEK_DISPLAY_W L".json";
     if (wcslen(docs)+wcslen(name)+2>capacity) return -1;
     wchar_t *dest = HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,capacity*sizeof(wchar_t));
     if (!dest) return -1;

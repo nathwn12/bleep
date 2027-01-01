@@ -123,4 +123,4 @@ Valid JSON, but dropped on load for its aggressive risk and protected path:
 2. Confirm the six fields with types `string, string, string, "safe"|"moderate"|"medium", string[], string[]`.
 3. Confirm unique `id` across loaded packs and lowercase kebab-case namespacing.
 4. Expand each `paths` and `registry_keys` entry and compare against every protected root with exact-or-`\`-child matching.
-5. Inspect findings with `.\bleed-cli.exe --deep --json --rules .\rules` using the directory containing your pack.
+5. Inspect findings with `.\bleek-cli.exe --deep --json --rules .\rules` using the directory containing your pack.

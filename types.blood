@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 /// Scan depth tiers. Scope, not a magic speed knob: each tier adds surfaces.
 @derive(Copy, Eq)

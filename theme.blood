@@ -1,4 +1,4 @@
-namespace bleed
+namespace bleek
 
 /// ANSI crimson-on-black palette. All escape sequences are optional; strip_ansi removes them.
 pub const RESET: str = "\x1b[0m"
@@ -7,8 +7,6 @@ pub const DEEP: str = "\x1b[38;2;181;32;63m"
 pub const INK: str = "\x1b[38;2;243;227;224m"
 pub const MUTED: str = "\x1b[38;2;185;159;163m"
 pub const BOLD: str = "\x1b[1m"
-
-pub const VERSION: str = "0.1.1"
 
 /// Remove SGR escape sequences for --no-color and machine pipes.
 pub fn strip_ansi(s: str) -> str {
@@ -41,7 +39,7 @@ fn pad(s: str, width: u64) -> str {
 
 /// Crimson drop sigil + title; pass through strip_ansi when color is disabled.
 pub fn banner(color: bool) -> str {
-    let art = "        /\\\n       /  \\   B L E E D\n      | () |  clean-room Windows uninstaller\n       \\  /   Windows // $VERSION\n        \\/\n"
+    let art = "        /\\\n       /  \\   B L E E K\n      | () |  clean-room Windows uninstaller\n       \\  /   Windows // $VERSION\n        \\/\n"
     let head = if color { "${DEEP}${BOLD}$art${RESET}" } else { art }
     let rule = if color { "${CRIMSON}==================================================${RESET}" } else { "==================================================" }
     "${head}${rule}\n"
@@ -73,7 +71,7 @@ pub fn footer(report: ScanReport) -> str {
 
 test "banner and strip_ansi" {
     let colored = banner(true)
-    assert colored.contains("B L E E D")
+    assert colored.contains("B L E E K")
     assert colored.contains("\x1b[")
     assert !strip_ansi(colored).contains("\x1b[")
     assert banner(false) == strip_ansi(banner(true))

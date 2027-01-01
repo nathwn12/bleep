@@ -8,6 +8,8 @@
 #include <string.h>
 #include <wchar.h>
 
+#include "identity.h"
+
 #define BL_PENDING_FILE_RENAME 0x1
 #define BL_PENDING_FILES_IN_USE 0x2
 #define BL_PENDING_INSTALLER_IN_PROGRESS 0x4
@@ -16,7 +18,7 @@
 #define BL_MAX_TASKS 200
 #define BL_MAX_DEPTH 3
 
-int bleed_pending_reboot(void) {
+int bleek_pending_reboot(void) {
     int mask = 0, opens = 0;
     HKEY key = NULL;
 
@@ -74,7 +76,7 @@ int bleed_pending_reboot(void) {
             DWORD len = 512;
             if (RegEnumValueW(key, i, name, &len, NULL, NULL, NULL, NULL) != ERROR_SUCCESS) break;
             if (!_wcsnicmp(name, L"grpconv", 7) || !_wcsnicmp(name, L"ccleaner", 8) ||
-                !_wcsnicmp(name, L"Bleed", 5)) {
+                !_wcsnicmp(name, BLEEK_DISPLAY_W, (int)wcslen(BLEEK_DISPLAY_W))) {
                 mask |= BL_PENDING_RUNONCE;
                 break;
             }
@@ -172,7 +174,7 @@ static int bl_critical_service(const wchar_t *name) {
     return 0;
 }
 
-int bleed_services_for(const wchar_t *folder, int apply) {
+int bleek_services_for(const wchar_t *folder, int apply) {
     wchar_t norm[MAX_PATH];
     if (!bl_valid_folder(folder, norm, MAX_PATH)) return 0;
 
@@ -360,7 +362,7 @@ static void bl_tasks_walk(ITaskFolder *folder, int depth, const wchar_t *target,
     }
 }
 
-int bleed_tasks_for(const wchar_t *folder, int apply) {
+int bleek_tasks_for(const wchar_t *folder, int apply) {
     wchar_t norm[MAX_PATH];
     if (!bl_valid_folder(folder, norm, MAX_PATH)) return 0;
 
