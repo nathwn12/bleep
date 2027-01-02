@@ -7,7 +7,7 @@
 
 **Uninstall desktop and Store apps, then review every leftover before anything is deleted.**
 
-![Version](https://img.shields.io/badge/version-v0.1.1-F9726E) ![Platform](https://img.shields.io/badge/Windows-10%201607%2B%20%2F%2011%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
+![Platform](https://img.shields.io/badge/Windows-10%201607%2B%20%2F%2011%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
 
 [Quick Start](#quick-start) • [Use it](#use-it) • [Automate it](#automate-it) • [Build it](#build-it) • [Safety](#safety-and-recovery) • [Docs](#documentation)
 
@@ -27,7 +27,7 @@ Bleep is a clean-room Windows uninstaller for **Windows 10 1607 (build 14393)+ o
 | **Automate it** | Scan, batch, force-remove or undo from the console | [Automate it](#automate-it) |
 | **Build it** | Compile from source and check the artifacts | [Build it](#build-it) |
 
-**Release status:** `v0.1.0` is the latest published release (https://github.com/nathwn12/bleep/releases/tag/v0.1.0, 2027-01-01). `v0.1.1` is a locally built and verified release candidate; it has not been pushed, tagged or published yet. Local test builds deliver all three artifacts together in `Desktop\bleep\`:
+[Download the latest release of Bleep](https://github.com/nathwn12/bleep/releases/latest)
 
 ```powershell
 & "$env:USERPROFILE\Desktop\bleep\bleep.exe"
@@ -112,7 +112,7 @@ $cli = "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe"
 > [!IMPORTANT]
 > **Honest limits:** binaries are unsigned (`NotSigned`) and SmartScreen may warn. The interactive GUI review/delete pass (menus, panels, DPI scaling, deselect and confirmation) and the interactive installer/uninstall pass on a disposable VM remain **untested**. Static inspection does not establish compatibility on every Windows configuration. Windows 11 Snap Layouts are deferred.
 >
-> **No backwards compatibility with `bleed`:** 0.1.x (including 0.1.1) keeps the clean Bleep identity and has no upgrade or migration support for prior `bleed` 0.1.x installs or records; old `Software\Bleed\Recovery` records are never read or migrated. The new installer AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`. `v0.1.1` is a local release candidate; no GitHub tag or release exists for it yet.
+> **No backwards compatibility with `bleed`:** Bleep has no upgrade or migration support for prior `bleed` 0.1.x installs or records; old `Software\Bleed\Recovery` records are never read or migrated. The new installer AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`.
 
 ## Build it
 
@@ -169,7 +169,7 @@ ISCC /DPayloadDir=..\build /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.is
 
 | Area | Index |
 | --- | --- |
-| **Release** | [RELEASE.md](RELEASE.md) · [Release notes v0.1.1](docs/RELEASE-NOTES-v0.1.1.md) · [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md) · [Artifact audit](docs/ARTIFACT-AUDIT.md) · [Release checklist](docs/RELEASE-CHECKLIST.md) |
+| **Release** | [RELEASE.md](RELEASE.md) · [Latest release notes](https://github.com/nathwn12/bleep/releases/latest) · [Artifact audit](docs/ARTIFACT-AUDIT.md) · [Release checklist](docs/RELEASE-CHECKLIST.md) |
 | **Design** | [Design law](docs/DESIGN-LAW.md) · [Capabilities](docs/CAPABILITIES.md) · [Uninstallers](docs/UNINSTALLERS.md) · [Store apps](docs/APPX-NOTES.md) |
 | **Development** | [Contributing](CONTRIBUTING.md) · [Rule schema](docs/RULE-SCHEMA.md) · [Performance](docs/PERFORMANCE.md) · [Roadmap](docs/ROADMAP.md) · [Bleep skill](skills/bleep/SKILL.md) |
 

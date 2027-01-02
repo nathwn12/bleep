@@ -1,6 +1,6 @@
 # Roadmap
 
-## 0.1.1 · Bleep (local release candidate; unpublished)
+## 0.1.1 · Bleep
 
 - Repository layout cleanup (`src/`, `src/ui/`, `native/`, `tests/`, `scripts/`, `skills/bleep/SKILL.md`), single generated identity headers, updated build/CI/docs.
 - Bug fixes: stale CLI banner branding, stricter rule-pack path/registry validation, stricter winget id validation, installer checked-directory ordering/attribute recovery handling, estimated-size singular wording.

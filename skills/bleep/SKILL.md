@@ -47,5 +47,5 @@ node readme-kit/readme-kit.mjs lint .
 
 ## Release state
 
-- Latest published: `v0.1.0`. Current tree: `0.1.1` local release candidate with measured assets in `RELEASE.md` / `docs/ARTIFACT-AUDIT.md`.
+- [Download Bleep 0.1.1](https://github.com/nathwn12/bleep/releases/tag/v0.1.1). Published January 2, 2027. All uploaded SHA-256 digests match the tested builds.
 - Only the owner authorizes commit, push, tag, release or publication. After a deliberate rebuild, re-measure sizes and hashes and update the release docs; never paste old or guessed hashes.

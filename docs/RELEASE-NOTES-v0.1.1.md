@@ -1,6 +1,6 @@
 # Bleep 0.1.1 (local release candidate)
 
-> **Not yet published.** This is the local release-candidate notes for Bleep 0.1.1. The latest published release remains `v0.1.0` at https://github.com/nathwn12/bleep/releases/tag/v0.1.0 (published 2027-01-01).
+[Download Bleep 0.1.1](https://github.com/nathwn12/bleep/releases/tag/v0.1.1). Published January 2, 2027. All uploaded SHA-256 digests match the tested builds.
 
 Bleep is a clean-room uninstaller for **Windows 10 1607 (build 14393)+ or Windows 11 x64**, written in Blood. Browse desktop and Store apps, run the publisher's uninstaller, then review and confirm the files, shortcuts and registry entries left behind.
 

@@ -1,6 +1,6 @@
 # Bleep 0.1.1 artifact audit
 
-Local measured audit for the Bleep 0.1.1 release candidate built with `scripts/build.ps1` and compiled with Inno Setup 6.7.4 (`ISCC`, 0 warnings). All three artifacts are `NotSigned`; SmartScreen may warn. This candidate is local only and has not been published.
+Local measured audit for the Bleep 0.1.1 built with `scripts/build.ps1` and compiled with Inno Setup 6.7.4 (`ISCC`, 0 warnings). All three artifacts are `NotSigned`; SmartScreen may warn. This candidate is local only and has not been published.
 
 **Platform:** Windows 10 1607 (build 14393)+ or Windows 11 x64 (AMD64 runtime). `bleep.conf` sets `min_os = "10.0.14393"`; the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable build's native `native/osguard.c` guard requires an AMD64 process on build >= 14393 (refusing non-AMD64 with a clear message). `ArchitecturesAllowed=x64compatible` permits ARM64-with-x64-emulation installs, but the supported runtime is x64 only. Static inspection does not establish compatibility on every supported Windows configuration.
 
@@ -38,7 +38,7 @@ All product identity — name, display name, version, publisher, description, Ap
 
 Portable file and product versions are stamped from `$($c.version).0` by `rcedit.exe`; the setup edition uses the generated `AppName`, `AppVersion`, `VersionInfoVersion`, `AppId`, `AppMutex`, `MinVersion`, `ArchitecturesAllowed` and `RegKey`. No brand, version, AppId, registry path or install path is hardcoded in the build identity path.
 
-## Gate evidence (0.1.1 candidate)
+## Gate evidence (0.1.1)
 
 - `blood check` — ok
 - `blood lint` — 0 errors (advice only)

@@ -1,6 +1,6 @@
-# Bleep 0.1.1 release candidate
+# Bleep 0.1.1
 
-> **Status:** locally built and verified release candidate. Not committed, pushed, tagged or published. The latest published release remains [v0.1.0](https://github.com/nathwn12/bleep/releases/tag/v0.1.0) (2027-01-01).
+[Download Bleep 0.1.1](https://github.com/nathwn12/bleep/releases/tag/v0.1.1). Published January 2, 2027. All uploaded SHA-256 digests match the tested builds.
 
 For **Windows 10 1607 (build 14393)+ or Windows 11 x64** (AMD64 runtime). `bleep.conf` sets `min_os = "10.0.14393"`; the installer enforces `MinVersion=10.0.14393` and `ArchitecturesAllowed=x64compatible`, and the portable edition enforces build >= 14393 on AMD64 at runtime via `native/osguard.c` (refusing non-AMD64 with a clear message). `ArchitecturesAllowed=x64compatible` permits ARM64-with-x64-emulation installs, but `native/osguard.c` requires AMD64 and the supported runtime is x64 only. The interface is English-only and both editions are **unsigned (`NotSigned`)** — SmartScreen may warn.
 
@@ -11,7 +11,7 @@ Two editions ship from the same code, with product identity and version taken so
 
 <p align="center"><img src="docs/screenshot.png" width="640" alt="Bleep main window"></p>
 
-## Measured local candidate artifacts
+## Measured release artifacts
 
 | File | Bytes | SHA-256 | Authenticode |
 | --- | ---: | --- | --- |
@@ -47,7 +47,7 @@ Get-AuthenticodeSignature $assets | Select-Object Path, Status
 llvm-readobj --file-headers --coff-imports --coff-resources "$env:USERPROFILE\Desktop\bleep\bleep.exe"
 ```
 
-Final local gate evidence for the 0.1.1 candidate: `blood check` ok; `blood lint` exit 0 (advice only, no errors); `blood test` 282 passed / 0 failed / 0 refused; `scripts/sync-config.ps1` and `scripts/build.ps1` ok; `ISCC` (Inno Setup 6.7.4) successful compile of `installer/bleep.iss`; readme-kit lint PASS for README.md. A 50 ms timer gives the window time to repaint before synchronous cleanup.
+Final local gate evidence for the 0.1.1: `blood check` ok; `blood lint` exit 0 (advice only, no errors); `blood test` 282 passed / 0 failed / 0 refused; `scripts/sync-config.ps1` and `scripts/build.ps1` ok; `ISCC` (Inno Setup 6.7.4) successful compile of `installer/bleep.iss`; readme-kit lint PASS for README.md. A 50 ms timer gives the window time to repaint before synchronous cleanup.
 
 **Honest limitations:** the interactive GUI review/delete pass (menus, panels, DPI scaling, deselect and confirmation) and the interactive installer/uninstall pass on a disposable VM have not been exercised. Static inspection does not establish compatibility on every Windows configuration. See [Release checklist](docs/RELEASE-CHECKLIST.md).
 

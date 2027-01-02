@@ -1,6 +1,6 @@
 # AGENTS.md — Bleep
 
-Bleep is a clean-room Windows uninstaller for Windows 10 1607 (build 14393)+ / 11 x64, written in Blood. `v0.1.0` is the latest published release at `https://github.com/nathwn12/bleep/releases/tag/v0.1.0` (2027-01-01). `v0.1.1` is a locally verified release candidate with measured local assets; it has not been committed, tagged or published.
+Bleep is a clean-room Windows uninstaller for Windows 10 1607 (build 14393)+ / 11 x64, written in Blood. [Download Bleep 0.1.1](https://github.com/nathwn12/bleep/releases/tag/v0.1.1). Published January 2, 2027. All uploaded SHA-256 digests match the tested builds.
 
 ## Repository layout
 
@@ -17,7 +17,7 @@ Bleep is a clean-room Windows uninstaller for Windows 10 1607 (build 14393)+ / 1
 - `bleep.conf` owns identity: name, display, version, publisher, description, support, AppId, registry key, mutex, GUI/CLI executable names, icon, and OS/architecture.
 - Run `pwsh -File .\scripts\sync-config.ps1` after editing `bleep.conf`; it generates `generated/identity.blood`, `generated/identity.h`, `generated/icon_embed.h` and `generated/installer.inc.iss`, validates numeric version/min_os and icon existence, and syncs version/icon/product/description fields in `package.blood`. There are no root header copies; native sources include `../generated/identity.h` and `../generated/icon_embed.h` directly. Generated files and those `package.blood` identity fields are sync-owned; do not hand-edit them. `scripts/build.ps1` calls sync first.
 - `readme-kit/config.json` reads version from `bleep.conf`. Never hand-edit the hero between `<!-- readme-kit:begin hero -->` and `<!-- readme-kit:end hero -->`; regenerate with `node readme-kit/readme-kit.mjs sync .` then `node readme-kit/readme-kit.mjs lint .`.
-- Product identity is Bleep 0.1.1 (local candidate; v0.1.0 published). No backwards compatibility with `bleed` 0.1.x; never read or migrate `Software\Bleed\Recovery`. Internal recovery value names/tags retain a stable `Bleep` prefix for compatibility.
+- Product identity is Bleep 0.1.1. No backwards compatibility with `bleed` 0.1.x; never read or migrate `Software\Bleed\Recovery`. Internal recovery value names/tags retain a stable `Bleep` prefix for compatibility.
 
 ## Build and verification
 

@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.1 · 2027-01-02 (local release candidate; not yet published)
+## 0.1.1 · 2027-01-02
 
-Version bump to **Bleep 0.1.1** (Windows file version 0.1.1.0) for **Windows 10 1607 (build 14393)+ or Windows 11 x64**. All three local assets are unsigned (`NotSigned`); measured sizes, SHA-256 digests, PE details and VersionInfo are in [Artifact audit](docs/ARTIFACT-AUDIT.md), [RELEASE.md](RELEASE.md) and [Release notes v0.1.1](docs/RELEASE-NOTES-v0.1.1.md). `v0.1.0` remains the latest published release.
+Version bump to **Bleep 0.1.1** (Windows file version 0.1.1.0) for **Windows 10 1607 (build 14393)+ or Windows 11 x64**. All three local assets are unsigned (`NotSigned`); measured sizes, SHA-256 digests, PE details and VersionInfo are in [Artifact audit](docs/ARTIFACT-AUDIT.md), [RELEASE.md](RELEASE.md) and [Release notes v0.1.1](docs/RELEASE-NOTES-v0.1.1.md).
 
 - **Root cleanup and dependency/build/CI/docs updates:** Blood sources moved to `src/` with UI modules under `src/ui/`; native C sources/headers moved to `native/`; Blood tests moved to `tests/`; build/identity scripts moved to `scripts/`. `package.blood` C source paths, `scripts/build.ps1` (outputs ignored `build\`, then copies to `Desktop\bleep\`), installer payload invocation (`/DPayloadDir=..\build`), tests, docs, README, AGENTS and CI were updated. Added `skills/bleep/SKILL.md`.
 - **Single generated identity location:** `scripts/sync-config.ps1` generates only `generated/identity.h` and `generated/icon_embed.h` (root duplicate copies removed), computes the generator-relative `#embed` icon path, validates numeric `version`/`min_os` and icon existence, and reads the repo root relative to the script. CI verifies sync determinism.
