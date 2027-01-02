@@ -1,4 +1,4 @@
-#include "identity.h"
+#include "../generated/identity.h"
 
 // Included by caption.c after the context-click bridge's state.
 // One scale for every Bleep surface: 1 unit = 1 px at 96 DPI, multiplied by

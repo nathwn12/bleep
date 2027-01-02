@@ -34,7 +34,7 @@
 #include <stdint.h>
 #include <wchar.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 #define BLEEP_PANELS_DRAW_ONLY
 #include "panels.h"
 

@@ -7,7 +7,7 @@
 
 **Uninstall desktop and Store apps, then review every leftover before anything is deleted.**
 
-![Version](https://img.shields.io/badge/version-v0.1.0-F9726E) ![Platform](https://img.shields.io/badge/Windows-10%201607%2B%20%2F%2011%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
+![Version](https://img.shields.io/badge/version-v0.1.1-F9726E) ![Platform](https://img.shields.io/badge/Windows-10%201607%2B%20%2F%2011%20x64-170F12) ![License](https://img.shields.io/badge/license-MIT-FFF0EA) ![Signature](https://img.shields.io/badge/signature-unsigned-F9726E)
 
 [Quick Start](#quick-start) • [Use it](#use-it) • [Automate it](#automate-it) • [Build it](#build-it) • [Safety](#safety-and-recovery) • [Docs](#documentation)
 
@@ -19,7 +19,7 @@
 
 ## Quick Start
 
-Pick your path:
+Bleep is a clean-room Windows uninstaller for **Windows 10 1607 (build 14393)+ or Windows 11 x64**, written in Blood. It finds desktop registrations and Microsoft Store packages, runs the registered uninstaller, and lets you review leftovers before confirming deletion.
 
 | Path | Goal | Jump to |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Pick your path:
 | **Automate it** | Scan, batch, force-remove or undo from the console | [Automate it](#automate-it) |
 | **Build it** | Compile from source and check the artifacts | [Build it](#build-it) |
 
-Local test builds put all three 0.1.0 artifacts together in `Desktop\bleep\`:
+**Release status:** `v0.1.0` is the latest published release (https://github.com/nathwn12/bleep/releases/tag/v0.1.0, 2027-01-01). `v0.1.1` is a locally built and verified release candidate; it has not been pushed, tagged or published yet. Local test builds deliver all three artifacts together in `Desktop\bleep\`:
 
 ```powershell
 & "$env:USERPROFILE\Desktop\bleep\bleep.exe"
@@ -41,7 +41,7 @@ Local test builds put all three 0.1.0 artifacts together in `Desktop\bleep\`:
 | Edition | Files in `Desktop\bleep\` | How to run | Notes |
 | --- | --- | --- | --- |
 | **Portable** | `bleep.exe` (GUI), `bleep-cli.exe` (console) | Run directly | No installation, scheduled task or startup entry. |
-| **Installer** | `bleep-setup.exe` | Run setup (admin) | Installs both executables, offers an optional desktop shortcut; its uninstaller has its own leftover scan. |
+| **Installer** | `bleep-setup.exe` | Run setup (admin) | Installs both executables, offers an optional desktop shortcut; its uninstaller has its own optional leftover scan and forced removal. |
 
 **Remove an app:**
 
@@ -73,37 +73,25 @@ Local test builds put all three 0.1.0 artifacts together in `Desktop\bleep\`:
 | `--mode ultra-fast` | Scan tier (`ultra-fast` default, `fast`, `default`, `deep`) |
 | `--json --no-color` | Machine-readable output, no ANSI escapes |
 | `--batch "App Name"` | Pipe-separated exact-name batch; `--yes` required to execute |
+| `--batch-file PATH` | One exact app name per line; `--yes` required to execute |
 | `--force-batch --yes` | Forced batch removal; skips vendor uninstallers, `--yes` required |
-| `--purge NAME` | Force removal of a single named app |
+| `--purge NAME` | Open the GUI force-review flow for one named app |
+| `--uninstall NAME` | Open the GUI standard-review flow for one named app |
 | `--undo GUID` | Restore a quarantined folder from its recovery tag |
-| `--dry-run` | Preflight without removing anything |
-| `--screenshot-dir <dir>` | Render the deterministic documentation screenshots |
+| `--dry-run` | Preflight without removing anything (for scan/batch/tag/W2 commands) |
+| `--screenshot-dir <dir>` | Render the deterministic documentation screenshot |
 | `BLEEP_WORKERS=1..32` | Override automatic scan-worker count |
 
 ```powershell
-.\bleep-cli.exe --mode ultra-fast --json --no-color
-.\bleep-cli.exe --batch "App Name" --dry-run
-.\bleep-cli.exe --batch "App Name" --force-batch --yes
-.\bleep-cli.exe --purge "App Name" --dry-run
-.\bleep-cli.exe --undo "{GUID}" --dry-run
+$cli = "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe"
+& $cli --mode ultra-fast --json --no-color
+& $cli --batch "App Name" --dry-run
+& $cli --batch "App Name" --force-batch --yes
+& $cli --purge-tag "{GUID}" --dry-run
+& $cli --undo "{GUID}" --dry-run
 ```
 
 **Read each result line:** batch exit code 0 means every applied line succeeded, not that every app was uninstalled. After a standard batch, Bleep re-scans each target and prints error-tier / possible-tier leftover counts; possible-tier items are never auto-deleted. Mutating portable, winget and undo runs append a JSONL audit line under the local application data log directory derived from the configured product name.
-
-## Leftover surfaces
-
-A leftover is anything belonging to the removed app that the uninstaller left behind. Scans read the registry live on every run — no inventory cache is shipped.
-
-| Surface | What Bleep scans |
-| --- | --- |
-| **Files and folders** | Install-directory remnants and app-data traces |
-| **Shortcuts** | Desktop, Start Menu and Startup links |
-| **Registry** | Uninstall registration, App Paths, Classes and Installer data |
-| **Services and tasks** | App-owned Windows services and scheduled tasks |
-| **Prefetch / MSI data** | Related Prefetch and MSI traces |
-| **Rules** | Conservative built-in rules plus optional community packs (`--rules DIR`) |
-
-A name match alone cannot prove ownership. Protected roots are never touched; possible-tier matches are visually marked for review.
 
 ## Safety and recovery
 
@@ -116,20 +104,21 @@ A name match alone cannot prove ownership. Protected roots are never touched; po
 
 - **Confirmation-gated:** no leftover is deleted without **Delete selected (N)** plus a second-click confirmation.
 - **Restore points:** opt-in and off by default; when enabled, force removal stops if a restore point cannot be taken.
-- **Installer uninstaller:** only `bleep.exe` and `bleep-cli.exe` in `{app}` start checked; other files, directories and uncertain subkeys start unchecked and are never deleted. Offline profiles and redirected OneDrive-known-folder locations are not resolved separately.
+- **Installer uninstaller:** only `bleep.exe` and `bleep-cli.exe` in `{app}` start checked; other files, directories and uncertain subkeys start unchecked and are never deleted. Checked directories are removed only when empty after their checked children. Offline profiles and redirected OneDrive-known-folder locations are not resolved separately.
 - **Recovery protection:** `Software\Bleep\Recovery` records are protected in every scanned hive, including forced batch runs.
+- **Rule packs:** `src/rules.blood` rejects protected paths, wildcards, traversal, undeclared environment tokens, relative paths and shared system/Microsoft/class/uninstall registry trees.
 - **UI behavior:** native cleanup runs synchronously and may briefly block interaction.
 
 > [!IMPORTANT]
 > **Honest limits:** binaries are unsigned (`NotSigned`) and SmartScreen may warn. The interactive GUI review/delete pass (menus, panels, DPI scaling, deselect and confirmation) and the interactive installer/uninstall pass on a disposable VM remain **untested**. Static inspection does not establish compatibility on every Windows configuration. Windows 11 Snap Layouts are deferred.
 >
-> **No backwards compatibility:** 0.1.0 is a clean re-release. There is no upgrade path, no support or migration for prior `bleed` 0.1.x, and old `Software\Bleed\Recovery` records are never read or migrated; past commits remain in git history only. GitHub tag and release `v0.1.0` are published at https://github.com/nathwn12/bleep/releases/tag/v0.1.0 (2027-01-01).
+> **No backwards compatibility with `bleed`:** 0.1.x (including 0.1.1) keeps the clean Bleep identity and has no upgrade or migration support for prior `bleed` 0.1.x installs or records; old `Software\Bleed\Recovery` records are never read or migrated. The new installer AppId is `{23D82AF3-F962-431C-9266-22AC35F17256}`. `v0.1.1` is a local release candidate; no GitHub tag or release exists for it yet.
 
 ## Build it
 
 | Prerequisite | Requirement |
 | --- | --- |
-| **PowerShell 7** | `pwsh` on `PATH` (`build.ps1` requires it) |
+| **PowerShell 7** | `pwsh` on `PATH` (`scripts/build.ps1` requires it) |
 | **Blood** | 0.0.30 dependencies pinned via `refs/tags/v0.0.30` in `package.lock` |
 | **Clang / LLVM** | `llvm-objcopy` and `llvm-strip` on `PATH` |
 | **rcedit.exe** | Stamps PE version info and icon |
@@ -139,10 +128,11 @@ A name match alone cannot prove ownership. Protected roots are never touched; po
 | --- | --- |
 | Check | `blood check` |
 | Lint | `blood lint` |
-| Test | `blood test` (279 passed) |
-| Sync identity | `pwsh -File .\sync-config.ps1` |
-| Build portable | `pwsh -File .\build.ps1` |
-| Build installer | `ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss` |
+| Test | `blood test` (282 passed) |
+| Sync identity | `pwsh -File .\scripts\sync-config.ps1` |
+| Build portable | `pwsh -File .\scripts\build.ps1` (writes `build\` and copies to `Desktop\bleep\`) |
+| Build installer | `ISCC /DPayloadDir=..\build /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss` |
+| README gate | `node readme-kit/readme-kit.mjs lint .` |
 
 ```powershell
 git clone https://github.com/nathwn12/bleep.git
@@ -150,21 +140,37 @@ Set-Location .\bleep
 blood check
 blood lint
 blood test
-pwsh -File .\build.ps1
-ISCC /DPayloadDir=.. /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss
+pwsh -File .\scripts\build.ps1
+ISCC /DPayloadDir=..\build /O"$env:USERPROFILE\Desktop\bleep" installer\bleep.iss
 & "$env:USERPROFILE\Desktop\bleep\bleep-cli.exe" --mode ultra-fast --json
 ```
 
-**Config-driven identity:** `bleep.conf` is the single source for name, version, publisher, description, AppId, registry key, mutex, executable names, icon and OS/architecture. `sync-config.ps1` and `build.ps1` regenerate `generated/identity.blood`, `generated/identity.h` + root `identity.h`, `generated/icon_embed.h` + root `icon_embed.h`, `generated/installer.inc.iss` and `package.blood`. No brand, version, AppId, registry key or path is hardcoded; edit `bleep.conf`, not generated files.
+**Config-driven identity:** `bleep.conf` is the single source for name, version, publisher, description, AppId, registry key, mutex, executable names, icon and OS/architecture. `scripts/sync-config.ps1` and `scripts/build.ps1` regenerate `generated/identity.blood`, `generated/identity.h`, `generated/icon_embed.h`, `generated/installer.inc.iss` and the identity fields of `package.blood`; no duplicate root header copies are kept. Native sources include `../generated/identity.h` and `../generated/icon_embed.h`. Internal recovery record value names and cleanup tags keep a stable `Bleep` prefix for compatibility, not as a second identity source.
 
 **Measured hashes and Authenticode status:** see [RELEASE.md](RELEASE.md) and [Artifact audit](docs/ARTIFACT-AUDIT.md).
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | Blood application sources; UI modules under `src/ui/` |
+| `native/` | Win32 C sources and headers (`cleanup.c`, `trace.c`, `caption.c`, `menus.h`, `panels.h`, …) |
+| `tests/` | Blood test modules and `native-fixture.ps1` |
+| `scripts/` | `build.ps1` and `sync-config.ps1` |
+| `generated/` | Sync-owned identity, icon-embed and installer includes |
+| `installer/` | Inno Setup script `bleep.iss` |
+| `rules/` | Example community rule packs |
+| `skills/bleep/SKILL.md` | Repo workflow skill for contributors/agents |
+| `assets/`, `docs/`, `readme-kit/` | Icons/fonts/banners, documentation, README gate |
+
+`build\` is local ignored build output. Generated files are owned by `scripts/sync-config.ps1`; edit `bleep.conf`, not generated files.
 
 ## Documentation
 
 | Area | Index |
 | --- | --- |
-| **Release** | [RELEASE.md](RELEASE.md) · [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md) · [Artifact audit](docs/ARTIFACT-AUDIT.md) · [Release checklist](docs/RELEASE-CHECKLIST.md) |
+| **Release** | [RELEASE.md](RELEASE.md) · [Release notes v0.1.1](docs/RELEASE-NOTES-v0.1.1.md) · [Release notes v0.1.0](docs/RELEASE-NOTES-v0.1.0.md) · [Artifact audit](docs/ARTIFACT-AUDIT.md) · [Release checklist](docs/RELEASE-CHECKLIST.md) |
 | **Design** | [Design law](docs/DESIGN-LAW.md) · [Capabilities](docs/CAPABILITIES.md) · [Uninstallers](docs/UNINSTALLERS.md) · [Store apps](docs/APPX-NOTES.md) |
-| **Development** | [Contributing](CONTRIBUTING.md) · [Rule schema](docs/RULE-SCHEMA.md) · [Performance](docs/PERFORMANCE.md) · [Roadmap](docs/ROADMAP.md) |
+| **Development** | [Contributing](CONTRIBUTING.md) · [Rule schema](docs/RULE-SCHEMA.md) · [Performance](docs/PERFORMANCE.md) · [Roadmap](docs/ROADMAP.md) · [Bleep skill](skills/bleep/SKILL.md) |
 
 **Licenses:** [MIT](LICENSE) · [Blood license](BLOOD-LICENSE.txt) · [Cinzel OFL (only Cinzel-Bold embedded)](assets/fonts/Cinzel-OFL.txt) · [Inter OFL (shipped, not embedded)](assets/fonts/Inter-OFL.txt) · [IBM Plex Mono OFL (shipped, not embedded)](assets/fonts/IBMPlexMono-OFL.txt)

@@ -1,8 +1,8 @@
 ; GENERATED from bleep.conf by sync-config.ps1 -- do not edit.
 #define SetupIcon "..\assets\bleep.ico"
 #define AppName "Bleep"
-#define AppVersion "0.1.0"
-#define VersionInfoVersion "0.1.0.0"
+#define AppVersion "0.1.1"
+#define VersionInfoVersion "0.1.1.0"
 #define AppId "{{23D82AF3-F962-431C-9266-22AC35F17256}"
 #define AppPublisher "nathwn12"
 #define AppMutex "BleepSingleInstance"

@@ -1,16 +1,18 @@
 # Regenerate all identity constants from bleep.conf (single source of truth).
 # No version, brand, registry key, AppId or executable name is hardcoded in
 # source, build scripts or installer scripts.
-param([string]$Root = $PSScriptRoot)
+param([string]$Root)
 $ErrorActionPreference = 'Stop'
+if (-not $Root) { $Root = Split-Path $PSScriptRoot -Parent }
+$Root = (Resolve-Path -LiteralPath $Root).Path
 $c = Get-Content (Join-Path $Root 'bleep.conf') -Raw | ConvertFrom-Json
 foreach ($k in @('name','display','version','publisher','description','app_id','registry_key','mutex','gui_exe','cli_exe','icon','support','min_os','arch')) {
     if (-not $c.$k) { throw "bleep.conf missing $k" }
 }
+if ($c.version -notmatch '^\d+\.\d+\.\d+$') { throw 'version must be numeric MAJOR.MINOR.PATCH' }
+if ($c.min_os -notmatch '^\d+\.\d+(\.\d+)?$') { throw 'min_os must be numeric MAJOR.MINOR[.BUILD]' }
 $verParts = $c.version.Split('.')
-if ($verParts.Length -ne 3) { throw 'version must be MAJOR.MINOR.PATCH' }
 $osParts = $c.min_os.Split('.')
-if ($osParts.Length -lt 2 -or $osParts.Length -gt 3) { throw 'min_os must be MAJOR.MINOR[.BUILD]' }
 $osMajor = [int]$osParts[0]
 $osMinor = [int]$osParts[1]
 $fileVer = "$($c.version).0"
@@ -78,21 +80,21 @@ $cHeader = @"
 #define BLEEP_RESTART_KEY_W L"$(QE $hk)\\RestartChecks"
 #endif
 "@
-# Root copy so `#include "identity.h"` resolves from the C source directory.
 Utf8NoBom (Join-Path $gen 'identity.h') $cHeader
-Utf8NoBom (Join-Path $Root 'identity.h') $cHeader
 
-# Native asset embed directive (config-driven icon path; quoted #embed resolves
-# relative to the including header, so the root copy matches caption.c).
+# Native asset embed directive (config-driven icon path; #embed resolves
+# relative to the including header, so generated/ points back to the repo icon).
+$iconFull = if ([IO.Path]::IsPathRooted($c.icon)) { $c.icon } else { Join-Path $Root $c.icon }
+if (-not (Test-Path -LiteralPath $iconFull -PathType Leaf)) { throw "bleep.conf icon not found: $($c.icon)" }
+$iconEmbedRel = [IO.Path]::GetRelativePath($gen, $iconFull).Replace('\', '/')
 $iconEmbed = @"
 /* GENERATED from bleep.conf by sync-config.ps1 -- do not edit. */
 #ifndef BLEEP_ICON_EMBED_H
 #define BLEEP_ICON_EMBED_H
-#embed "$(QE $c.icon)"
+#embed "$(QE $iconEmbedRel)"
 #endif
 "@
 Utf8NoBom (Join-Path $gen 'icon_embed.h') $iconEmbed
-Utf8NoBom (Join-Path $Root 'icon_embed.h') $iconEmbed
 
 # Inno Setup preprocessor constants
 # Inno resolves [Setup] icon paths relative to the main .iss file (installer/).

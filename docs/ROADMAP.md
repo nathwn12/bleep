@@ -1,8 +1,14 @@
 # Roadmap
 
+## 0.1.1 · Bleep (local release candidate; unpublished)
+
+- Repository layout cleanup (`src/`, `src/ui/`, `native/`, `tests/`, `scripts/`, `skills/bleep/SKILL.md`), single generated identity headers, updated build/CI/docs.
+- Bug fixes: stale CLI banner branding, stricter rule-pack path/registry validation, stricter winget id validation, installer checked-directory ordering/attribute recovery handling, estimated-size singular wording.
+- Local measured assets and release checklist are prepared; owner publish steps (commit, push, tag, GitHub release) remain.
+
 ## 0.1.0 · Bleep (published)
 
-Bleep targets Windows 10 1607 (build 14393) or Windows 11 x64 (AMD64 runtime) and ships as both a portable edition (`bleep.exe` + `bleep-cli.exe`) and an installer edition (`bleep-setup.exe` built from `installer/bleep.iss`, including `generated/installer.inc.iss`). All identity and version values are generated from `bleep.conf` by `sync-config.ps1`. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
+Bleep targets Windows 10 1607 (build 14393) or Windows 11 x64 (AMD64 runtime) and ships as both a portable edition (`bleep.exe` + `bleep-cli.exe`) and an installer edition (`bleep-setup.exe` built from `installer/bleep.iss`, including `generated/installer.inc.iss`). All identity and version values are generated from `bleep.conf` by `scripts/sync-config.ps1`. See the [usage guide](../README.md) for commands and [capabilities](CAPABILITIES.md) for coverage.
 
 - **Inventory:** Search, sort and filter desktop registrations. Desktop apps include Microsoft by default; use **View → Hide Microsoft apps** to exclude them, and **View → Microsoft Store apps** to load Store packages asynchronously on demand.
 - **Removal:** Use registered uninstallers, review a batch queue, or use multi-select GUI **Force Removal** / CLI `--force-batch` for eligible installations. [Removal safeguards](UNINSTALLERS.md) describe the limits of each path.

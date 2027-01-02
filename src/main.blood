@@ -53,12 +53,13 @@ pub fn purge_report_line(tag: str, rc: i32, apply: i32) -> str {
 /// Anything with spaces, quotes, slashes or a leading '-' is refused
 /// before the native exact-id call so no argument can be smuggled in.
 pub fn valid_winget_id(s: str) -> bool {
-    if s.len() == 0u64 || s.len() >= 256u64 || s.starts_with("-") { return false }
+    if s.len() == 0u64 || s.len() >= 256u64 || s.starts_with("-") || s == "." { return false }
     if s.contains("..") { return false }
-    let bad = " \t\"/\\|<>`\r\n"
     let i: u64 = 0
     while i < s.len() {
-        if bad.contains(s[i..i + 1u64]) { return false }
+        let b = std.text.byte(s, i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 46u8 || b == 45u8 || b == 95u8
+        if !ok { return false }
         i = i + 1
     }
     true
@@ -925,6 +926,11 @@ test "W2 winget flags and id validation" {
     assert !valid_winget_id("a/b")
     assert !valid_winget_id("a\"b")
     assert !valid_winget_id("a..b")
+    assert !valid_winget_id("a&b")
+    assert !valid_winget_id("a:b")
+    assert !valid_winget_id("a;b")
+    assert !valid_winget_id("a!b")
+    assert !valid_winget_id(".")
     let w = parse_args(["--winget-uninstall", "Microsoft.PowerToys", "--dry-run"])
     assert w.winget_uninstall is .Some("Microsoft.PowerToys")
     assert w.error is .None

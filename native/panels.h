@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <wchar.h>
 #include <shlobj.h>
-#include "identity.h"
+#include "../generated/identity.h"
 
 typedef struct {
     HWND body, close, cancel, yes;

@@ -3,7 +3,7 @@
 #include <SrRestorePtApi.h>
 #include <wchar.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 
 int bleep_restore_point(const wchar_t *description) {
     RESTOREPOINTINFOW rp = {0};

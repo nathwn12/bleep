@@ -17,3 +17,4 @@
 *.log
 *.pre-edit.bak
 *.pre-edit.bak.*
+/build/

@@ -1,6 +1,6 @@
-# Store packages in Bleep 0.1.0
+# Store packages in Bleep 0.1.1
 
-The Store view (**View → Microsoft Store apps**) uses Windows Runtime directly. [store.c](../store.c) owns the C interface declarations, package discovery and removal. [ui.blood](../ui.blood) starts the worker and checks registration after removal.
+The Store view (**View → Microsoft Store apps**) uses Windows Runtime directly. [native/store.c](../native/store.c) owns the C interface declarations, package discovery and removal. [src/ui/ui.blood](../src/ui/ui.blood) starts the worker and checks registration after removal.
 
 ## Inventory
 

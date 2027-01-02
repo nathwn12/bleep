@@ -3,7 +3,7 @@ namespace bleep
 
 pub const NAME: str = "bleep"
 pub const DISPLAY: str = "Bleep"
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 pub const PUBLISHER: str = "nathwn12"
 pub const DESCRIPTION: str = "Bleep uninstaller"
 pub const APP_ID: str = "23D82AF3-F962-431C-9266-22AC35F17256"

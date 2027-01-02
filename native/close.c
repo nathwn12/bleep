@@ -36,7 +36,7 @@
 #include <stdint.h>
 #include <wchar.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 
 #define BLEEP_MAX_PATH      1024
 #define BLEEP_MAX_TASKS     200

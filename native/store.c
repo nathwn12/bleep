@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
-#include "identity.h"
+#include "../generated/identity.h"
 
 /* Minimal WinRT ABI declarations (no C++/WinRT or third-party headers).
  * Interface vtables are exact prefixes of the Windows SDK WinRT ABI. */

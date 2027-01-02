@@ -17,7 +17,7 @@ static POINT context_origin;
 static HWND context_hwnd;
 static POINT context_screen;
 static DWORD context_tick;
-#include "identity.h"
+#include "../generated/identity.h"
 #include "menus.h"
 #include "panels.h"
 
@@ -315,13 +315,13 @@ int bleep_caption(uint64_t hwnd, int height, int buttons, int menus) {
 #include <objbase.h>
 #include <stdlib.h>
 static const unsigned char brand_icon[]={
-#include "icon_embed.h"
+#include "../generated/icon_embed.h"
 };
 static const unsigned char brand_font[]={
-#embed "assets/fonts/Cinzel-Bold.ttf"
+#embed "../assets/fonts/Cinzel-Bold.ttf"
 };
 __declspec(dllexport) const unsigned char cinzel_license[]={
-#embed "assets/fonts/Cinzel-OFL.txt"
+#embed "../assets/fonts/Cinzel-OFL.txt"
 };
 static wchar_t assets[2][MAX_PATH];
 static int assets_swept;

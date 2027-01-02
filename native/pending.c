@@ -8,7 +8,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 
 #define BL_PENDING_FILE_RENAME 0x1
 #define BL_PENDING_FILES_IN_USE 0x2

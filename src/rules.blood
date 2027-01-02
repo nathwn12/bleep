@@ -61,16 +61,69 @@ fn parse_risk(s: str) -> Risk {
     Risk.Aggressive
 }
 
+/// Literal drive-absolute path under a non-protected root; no wildcards,
+/// traversal, UNC paths, or undeclared environment tokens.
+fn valid_rule_path(p: str) -> bool needs { std.sys.Env } {
+    let raw = p.trim()
+    if raw.is_empty() || raw.contains("..") || raw.contains("*") || raw.contains("?") { return false }
+    if raw.starts_with("\\\\") || raw.starts_with("//") { return false }
+    let expanded = expand_env(raw)
+    if expanded.is_empty() || expanded.contains("%") { return false }
+    if expanded.contains("..") || expanded.contains("*") || expanded.contains("?") { return false }
+    let normalized = norm_path(expanded)
+    if normalized.len() < 4u64 { return false }
+    let b0 = std.text.byte(normalized, 0u64)
+    let alpha = (b0 >= 65u8 && b0 <= 90u8) || (b0 >= 97u8 && b0 <= 122u8)
+    if !alpha || std.text.byte(normalized, 1u64) != 58u8 || std.text.byte(normalized, 2u64) != 92u8 { return false }
+    if is_protected(expanded) || is_protected(normalized) { return false }
+    true
+}
+
+/// Registry key rooted at HKCU/HKLM/HKCR (short or long form), app-specific,
+/// and never inside shared system, Microsoft, class or uninstall trees.
+fn valid_rule_registry_key(k: str) -> bool needs { std.sys.Env } {
+    let raw = k.trim()
+    if raw.is_empty() || raw.contains("..") || raw.contains("/") || raw.contains("*") || raw.contains("?") { return false }
+    if raw.starts_with("\\\\") { return false }
+    let expanded = expand_env(raw)
+    if expanded.is_empty() || expanded.contains("%") { return false }
+    if expanded.contains("..") || expanded.contains("/") || expanded.contains("*") || expanded.contains("?") { return false }
+    let l = expanded.lower()
+    let rest: str = ""
+    if l.starts_with("hkcu\\") || l.starts_with("hklm\\") || l.starts_with("hkcr\\") {
+        rest = expanded[5..].clone()
+    } else if l.starts_with("hkey_current_user\\") || l.starts_with("hkey_classes_root\\") {
+        rest = expanded[18..].clone()
+    } else if l.starts_with("hkey_local_machine\\") {
+        rest = expanded[19..].clone()
+    } else {
+        return false
+    }
+    if rest.is_empty() || rest.starts_with("\\") || rest.ends_with("\\") { return false }
+    let low_rest = rest.lower()
+    let own = REG_KEY.lower()
+    if low_rest == own || low_rest.starts_with("${own}\\") { return false }
+    let segs = rest.split("\\")
+    if segs.len() == 0u64 { return false }
+    for seg in segs {
+        let sl = seg.lower()
+        if sl.is_empty() { return false }
+        if sl == "microsoft" || sl == "system" || sl == "classes" || sl == "uninstall" || sl == "registeredapplications" || sl == "run" || sl == "runonce" || sl == "clsid" { return false }
+    }
+    if segs.len() == 1u64 && segs[0].lower() == "software" { return false }
+    true
+}
+
 /// Conservative gate for built-in and community rules.
 pub fn safe_rule(r: Rule) -> bool needs { std.sys.Env } {
     if r.id.trim().is_empty() || r.match_name.trim().is_empty() { return false }
     if r.paths.is_empty() && r.registry_keys.is_empty() { return false }
     if r.risk is Risk.Aggressive { return false }
     for p in r.paths {
-        if p.trim().is_empty() || is_protected(p) || is_protected(expand_env(p.clone())) { return false }
+        if !valid_rule_path(p) { return false }
     }
     for k in r.registry_keys {
-        if k.trim().is_empty() || is_protected(k) || is_protected(expand_env(k.clone())) { return false }
+        if !valid_rule_registry_key(k) { return false }
     }
     true
 }
@@ -175,6 +228,14 @@ pub fn load_rules(dir: str) -> Vec<Rule> needs { std.sys.Fs, std.sys.Env } {
     out
 }
 
+priv fn test_path_rule(path: str) -> Rule {
+    Rule { id: "test.rule", display: "Test", match_name: "Test App", risk: Risk.Safe, paths: [path.clone()], registry_keys: [] }
+}
+
+priv fn test_key_rule(key: str) -> Rule {
+    Rule { id: "test.rule", display: "Test", match_name: "Test App", risk: Risk.Safe, paths: [], registry_keys: [key.clone()] }
+}
+
 test "builtin rules are conservative" {
     provide { std.sys.SystemEnv } {
     let rules = builtin_rules()
@@ -250,6 +311,39 @@ test "safe_rule rejects dangerous rules" {
     }
 }
 
+test "safe_rule rejects unsafe paths and system registry keys" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("WINDIR", "C:\\Windows")
+        std.sys.Env.Test.set("ProgramFiles", "C:\\Program Files")
+        std.sys.Env.Test.set("ProgramFiles(x86)", "C:\\Program Files (x86)")
+        std.sys.Env.Test.set("ProgramData", "C:\\ProgramData")
+        std.sys.Env.Test.set("LOCALAPPDATA", "C:\\Users\\sample\\AppData\\Local")
+        std.sys.Env.Test.set("APPDATA", "C:\\Users\\sample\\AppData\\Roaming")
+        std.sys.Env.Test.set("USERPROFILE", "C:\\Users\\sample")
+        std.sys.Env.Test.set("PUBLIC", "C:\\Users\\Public")
+        std.sys.Env.Test.set("TEMP", "C:\\Users\\sample\\AppData\\Local\\Temp")
+        assert safe_rule(test_path_rule("%APPDATA%\\Vendor\\Cache"))
+        assert safe_rule(test_path_rule("%TEMP%\\Vendor\\Cache"))
+        assert !safe_rule(test_path_rule("%APPDATA%\\Vendor\\*"))
+        assert !safe_rule(test_path_rule("%UNKNOWN_TOKEN%\\Vendor\\Cache"))
+        assert !safe_rule(test_path_rule("Vendor\\Cache"))
+        assert !safe_rule(test_path_rule("\\\\server\\share\\Cache"))
+        assert !safe_rule(test_path_rule("%APPDATA%\\Vendor\\..\\..\\Documents\\Cache"))
+        assert safe_rule(test_key_rule("HKCU\\Software\\Vendor\\App"))
+        assert safe_rule(test_key_rule("HKEY_LOCAL_MACHINE\\SOFTWARE\\Vendor\\App"))
+        assert safe_rule(test_key_rule("HKCR\\VendorApp.Document"))
+        assert !safe_rule(test_key_rule("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"))
+        assert !safe_rule(test_key_rule("HKLM\\SYSTEM\\CurrentControlSet\\Services\\Foo"))
+        assert !safe_rule(test_key_rule("HKCR\\CLSID\\{00000000-0000-0000-0000-000000000000}"))
+        assert !safe_rule(test_key_rule("HKLM\\SOFTWARE\\Vendor\\Uninstall"))
+        assert !safe_rule(test_key_rule("HKLM\\SOFTWARE\\RegisteredApplications"))
+        assert !safe_rule(test_key_rule("HKLM\\SOFTWARE\\Vendor\\Run"))
+        assert !safe_rule(test_key_rule("HKCU\\Software\\Bleep\\Recovery"))
+        assert !safe_rule(test_key_rule("Software\\Vendor\\App"))
+        assert !safe_rule(test_key_rule("HKLM\\SOFTWARE\\Vendor\\App\\*"))
+    }
+}
+
 test "prepared_rules expands and drops unsafe rules" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("WINDIR", "C:\\Windows")
@@ -294,5 +388,16 @@ test "load_rules decodes packs and filters protected paths" {
         assert rules[0].id == "foo"
         assert rules[0].risk is Risk.Safe
         assert rules[0].paths[0].contains("Foo")
+    }
+}
+
+test "load_rules drops protected system registry keys" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("regpacks")?
+        std.sys.write_text("regpacks/reg.json", "[{\"id\":\"bad\",\"display\":\"Bad\",\"match_name\":\"Bad App\",\"risk\":\"safe\",\"paths\":[],\"registry_keys\":[\"HKLM\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\"]},{\"id\":\"good\",\"display\":\"Good\",\"match_name\":\"Good App\",\"risk\":\"safe\",\"paths\":[],\"registry_keys\":[\"HKCU\\\\Software\\\\Vendor\\\\App\"]}]")?
+        let rules = load_rules("regpacks")
+        assert rules.len() == 1
+        assert rules[0].id == "good"
+        assert rules[0].registry_keys[0] == "HKCU\\Software\\Vendor\\App"
     }
 }

@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 
 // Ownership-verified leftover cleanup for an already deregistered application.
 // apply == 1 is the caller's pre-confirmed token; this file never shows UI.

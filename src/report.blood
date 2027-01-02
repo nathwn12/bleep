@@ -172,7 +172,9 @@ pub fn unknown_size_count(apps: Vec<AppEntry>) -> u64 {
 /// "(estimated; N apps report no size)" when any app lacks a size, else "".
 pub fn size_caveat(apps: Vec<AppEntry>) -> str {
     let n = unknown_size_count(apps)
-    if n == 0 { "" } else { "(estimated; ${u(n)} apps report no size)" }
+    if n == 0 { "" }
+    else if n == 1 { "(estimated; 1 app reports no size)" }
+    else { "(estimated; ${u(n)} apps report no size)" }
 }
 
 /// Crisp tiered terminal summary; pass color=false to strip all ANSI sequences.
@@ -445,7 +447,7 @@ test "unknown size count and estimated caveat" {
     }
     assert unknown_size_count([sized.clone(), unsized.clone(), unsized.clone()]) == 2
     assert unknown_size_count([sized.clone()]) == 0
-    assert size_caveat([sized.clone(), unsized.clone()]) == "(estimated; 1 apps report no size)"
+    assert size_caveat([sized.clone(), unsized.clone()]) == "(estimated; 1 app reports no size)"
     assert size_caveat([sized.clone()]) == ""
     let r = ScanReport {
         mode: ScanMode.Default,
@@ -456,7 +458,7 @@ test "unknown size count and estimated caveat" {
         errors: [],
     }
     let plain = render_text(r, false)
-    assert plain.contains("(estimated; 1 apps report no size)")
+    assert plain.contains("(estimated; 1 app reports no size)")
     let r2 = ScanReport {
         mode: ScanMode.Default,
         apps: [sized.clone()],

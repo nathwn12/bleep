@@ -1,4 +1,4 @@
-name: README gate
+name: README and identity gates
 
 on:
   push:
@@ -17,3 +17,13 @@ jobs:
           node-version: "20"
       - name: Lint README (canonical hero, GFM safety, links, images, tables)
         run: node readme-kit/readme-kit.mjs lint .
+
+  identity-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Regenerate identity from bleep.conf and fail on drift
+        shell: pwsh
+        run: |
+          pwsh -File ./scripts/sync-config.ps1
+          git diff --exit-code -- generated package.blood

@@ -43,7 +43,7 @@ fn rgb_literals(src: str) -> Vec<str> {
 test "package and native sources use no stock dialogs, popup menus or comdlg32" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
         let pkg = read_repo_file("package.blood")?
-        let build = read_repo_file("build.ps1")?
+        let build = read_repo_file("scripts/build.ps1")?
         let banned_imports = ["MessageBoxW", "MessageBoxA", "GetSaveFileNameW", "GetSaveFileNameA",
             "ShellExecuteW", "ShellExecuteA", "TrackPopupMenu", "CreatePopupMenu",
             "comdlg32", "SHBrowseForFolderW", "SHBrowseForFolderA", "IFileDialog"]
@@ -55,22 +55,22 @@ test "package and native sources use no stock dialogs, popup menus or comdlg32" 
             "GetSaveFileNameA(", "ShellExecuteW(", "ShellExecuteA(", "TrackPopupMenu(",
             "TrackPopupMenuEx(", "CreatePopupMenu(", "SHBrowseForFolderW(",
             "SHBrowseForFolderA(", "IFileDialog"]
-        let sources: [str] = ["caption.c", "cleanup.c", "owned.c", "close.c", "restore.c", "store.c", "pending.c", "trace.c", "menus.h", "panels.h"]
+        let sources: [str] = ["native/caption.c", "native/cleanup.c", "native/owned.c", "native/close.c", "native/restore.c", "native/store.c", "native/pending.c", "native/trace.c", "native/menus.h", "native/panels.h"]
         for path in sources {
             let src = read_repo_file(path)?
             for call in banned_calls {
                 assert !src.contains(call)
             }
         }
-        let cleanup = read_repo_file("cleanup.c")?
+        let cleanup = read_repo_file("native/cleanup.c")?
         assert cleanup.contains("ShellExecuteExW(")
     }
 }
 
 test "native popup and panel colors match the Blood palette tokens" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let ui = read_repo_file("ui.blood")?
-        for path in ["menus.h", "panels.h", "caption.c"] {
+        let ui = read_repo_file("src/ui/ui.blood")?
+        for path in ["native/menus.h", "native/panels.h", "native/caption.c"] {
             let src = read_repo_file(path)?
             let colors = rgb_literals(src)
             assert !colors.is_empty()
@@ -105,10 +105,10 @@ test "DESIGN-LAW vendor folder wording stays rows-only (pinning test)" {
         let law = read_repo_file("docs/DESIGN-LAW.md")?
         assert law.contains("a vendor shortcut folder is removed only when empty after its checked")
         assert !law.contains("loses only its contained .lnk files")
-        let depth = read_repo_file("ui_depth.blood")?
+        let depth = read_repo_file("src/ui/ui_depth.blood")?
         assert depth.contains("Shortcut folder (removed only when empty)")
         assert !depth.contains("contained shortcuts cleared first")
-        let trace = read_repo_file("trace.c")?
+        let trace = read_repo_file("native/trace.c")?
         assert !trace.contains("vendor_sweep_walk")
         assert !trace.contains("VendorSweep")
     }
@@ -116,7 +116,7 @@ test "DESIGN-LAW vendor folder wording stays rows-only (pinning test)" {
 
 test "GUI force batch stages Store rows through the trace stage (pinning test)" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let ui = read_repo_file("ui.blood")?
+        let ui = read_repo_file("src/ui/ui.blood")?
         assert ui.contains("batch_store_force_stage(s.batch_force, true)")
         assert ui.contains("if s.batch_force && s.batch_capture_src != a.source")
     }
@@ -124,14 +124,14 @@ test "GUI force batch stages Store rows through the trace stage (pinning test)" 
 
 test "locker-kill denylist and empty-shell endgame stay guarded (pinning test)" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let trace = read_repo_file("trace.c")?
+        let trace = read_repo_file("native/trace.c")?
         // Fail-closed denylist plus the single explorer exception.
         for name in ["smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
             "services.exe", "lsass.exe", "svchost.exe", "explorer.exe"] {
             assert trace.contains(name)
         }
         assert trace.contains("BLEEP_GUI_EXE_W")
-        let identity = read_repo_file("identity.h")?
+        let identity = read_repo_file("generated/identity.h")?
         assert identity.contains("#define BLEEP_GUI_EXE_W L\"bleep.exe\"")
         // Rm is a locker oracle loaded dynamically; bleep never asks Rm
         // itself to shut anything down.
@@ -159,7 +159,7 @@ test "locker-kill denylist and empty-shell endgame stay guarded (pinning test)" 
 
 test "Store TSV header and row format agree on 13 columns" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let store = read_repo_file("store.c")?
+        let store = read_repo_file("native/store.c")?
         let start = store.find_from("PackageFullName\\tPackageFamilyName", 0) ?? store.len()
         assert start < store.len()
         let end = store.find_from("\\r\\n", start) ?? store.len()
@@ -182,30 +182,30 @@ test "Store TSV header and row format agree on 13 columns" {
 
 test "creation-policy transient deletes and parent sweeps stay wired (pinning test)" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let trace = read_repo_file("trace.c")?
+        let trace = read_repo_file("native/trace.c")?
         assert trace.contains("sweep_empty_bleep_parents")
         assert trace.contains("path_under_bleep_cache")
-        let cleanup = read_repo_file("cleanup.c")?
+        let cleanup = read_repo_file("native/cleanup.c")?
         assert cleanup.contains("sweep_bleep_parents")
         assert cleanup.contains("delete_key_if_empty")
         assert cleanup.contains("bleep_dscan_cancel")
-        let owned = read_repo_file("owned.c")?
+        let owned = read_repo_file("native/owned.c")?
         assert owned.contains("sweep_owned_parents")
         assert owned.contains("RegDeleteKeyW(HKEY_CURRENT_USER, subkey)")
-        let caption = read_repo_file("caption.c")?
+        let caption = read_repo_file("native/caption.c")?
         assert caption.contains("sweep_dead_assets")
         assert caption.contains("BLEEP_NAME_W L\"-%lu-")
-        let identity = read_repo_file("identity.h")?
+        let identity = read_repo_file("generated/identity.h")?
         assert identity.contains("#define BLEEP_NAME_W L\"bleep\"")
         assert caption.contains("bleep-dscan-")
-        let store = read_repo_file("store.c")?
+        let store = read_repo_file("native/store.c")?
         assert store.contains("sweep_dead_store_files")
-        let depth = read_repo_file("ui_depth.blood")?
+        let depth = read_repo_file("src/ui/ui_depth.blood")?
         assert depth.contains("dscan_cleanup_files")
-        let ui = read_repo_file("ui.blood")?
+        let ui = read_repo_file("src/ui/ui.blood")?
         assert ui.contains("pref(wide(\"RestorePoint\"), -1, 0)")
         assert ui.contains("sweep_stale_recovery_tags")
-        let scan = read_repo_file("scan.blood")?
+        let scan = read_repo_file("src/scan.blood")?
         // No inventory cache (warm reuse measured slower than live reads);
         // only the legacy-file sweep keeps the old cache path.
         assert !scan.contains("BLEEPCACHE")
@@ -216,8 +216,8 @@ test "creation-policy transient deletes and parent sweeps stay wired (pinning te
 
 test "post-removal auto scan is optional and never auto-deletes (blocker fix)" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let ui = read_repo_file("ui.blood")?
-        let depth = read_repo_file("ui_depth.blood")?
+        let ui = read_repo_file("src/ui/ui.blood")?
+        let depth = read_repo_file("src/ui/ui_depth.blood")?
         assert ui.contains("pref(wide(\"AutoDepthScan\"), -1, 1)")
         assert ui.contains("pref(wide(\"AutoDepthScan\"), if s.auto_depth_scan")
         assert ui.contains("pub fn should_auto_finalize_scan(s: AppState) -> bool")
@@ -250,14 +250,14 @@ test "documentation capture carve-out stays bounded (pinning test)" {
         // Law 4 and item 4 remain untouched.
         assert law.contains("Deletion requires evidence beyond a name match: registration, path, or")
         assert law.contains("Real-app GUI passes are driven by")
-        let main = read_repo_file("main.blood")?
+        let main = read_repo_file("src/main.blood")?
         assert main.contains("--screenshot-dir")
         assert main.contains("return run_capture_gui(dir)")
-        let ui = read_repo_file("ui.blood")?
+        let ui = read_repo_file("src/ui/ui.blood")?
         assert ui.contains("pub fn capture_fixture_apps() -> Vec<AppEntry>")
         assert ui.contains("ui.Window.screenshot(w, shot)")
         assert ui.contains("WinNativeSys.info_capture(")
-        let native = read_repo_file("native_chrome.blood")?
+        let native = read_repo_file("src/native_chrome.blood")?
         assert native.contains("fn info_capture(")
         assert native.contains("= \"bleep_panel_capture\"")
     }
@@ -265,7 +265,7 @@ test "documentation capture carve-out stays bounded (pinning test)" {
 
 test "bug-hunt P1/P2 UI fixes stay wired (pinning test)" {
     provide { std.sys.FsSys, std.sys.SystemFs } {
-        let ui = read_repo_file("ui.blood")?
+        let ui = read_repo_file("src/ui/ui.blood")?
         // Item 5: drag gate on all UI-thread ticks, one deferred refresh on exit.
         assert ui.contains("WinNativeSys.is_moving() > 0 { s.deferred_refresh = true; return }")
         assert ui.contains("if !s.store_loading || WinNativeSys.is_moving() > 0 { return }")
@@ -283,12 +283,12 @@ test "bug-hunt P1/P2 UI fixes stay wired (pinning test)" {
         assert ui.contains("clip_to_px(mut v, info, v.width() - 448.0") == false
         assert ui.contains("pub fn flat_btn_tokens(")
         assert ui.contains("inherit_hover: true")
-        let main = read_repo_file("ui_main.blood")?
+        let main = read_repo_file("src/ui/ui_main.blood")?
         // Item 6: status bar clips to real control widths.
         assert main.contains("fn status_controls_w(")
         assert main.contains("bg: .Some(TILE), clip_children: true")
         assert main.contains("v.width() - 448.0") == false
-        let depth = read_repo_file("ui_depth.blood")?
+        let depth = read_repo_file("src/ui/ui_depth.blood")?
         // Items 7, 15, 17: step band clipping, delete button width, header budget.
         assert depth.contains("let budget = v.width() - 24.0")
         assert depth.contains("clip_to_px(mut v, title, budget")
@@ -296,5 +296,19 @@ test "bug-hunt P1/P2 UI fixes stay wired (pinning test)" {
         assert depth.contains("\"d-delete\", delete_label, ui.Sizing.Fixed { pt: 192.0 }")
         assert depth.contains("clip_to_px(mut v, a.name, w - 60.0")
         assert depth.contains("clip_to_px(mut v, sub, w - 60.0")
+    }
+}
+
+test "installer cleanup orders files before directories and restores attributes only on skip" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let iss = read_repo_file("installer/bleep.iss")?
+        assert iss.contains("AddLeftFs(Full, 'directory (possible user data)', LEFT_DIR, False)")
+        assert iss.contains("CheckList.Checked[I] and (LeftKind[I] <> LEFT_DIR)")
+        assert iss.contains("CheckList.Checked[I] and (LeftKind[I] = LEFT_DIR)")
+        assert iss.contains("while I >= 0 do begin")
+        assert iss.contains("CompareText(Copy(Sub, I, PLen), Prefix) = 0")
+        let sched = iss.find_from("RestartReplace(Path, '')", 0) ?? iss.len()
+        let restore = iss.find_from("if HadAttr then SetFileAttributesW(Path, SavedAttr)", 0) ?? iss.len()
+        assert sched < iss.len() && restore < iss.len() && sched < restore
     }
 }

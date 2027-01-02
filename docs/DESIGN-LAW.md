@@ -3,7 +3,7 @@
 Deterministic rules: every situation below has exactly one prescribed
 behavior. Behavior not covered here is a bug to file, not a judgment call.
 Each law carries its check and its honest status against the implementation
-(identity and version pinned only in `bleep.conf`, propagated by `sync-config.ps1`). Amending a law
+(identity and version pinned only in `bleep.conf`, propagated by `scripts/sync-config.ps1`). Amending a law
 requires amending this file and the pinning test in the same commit.
 
 ## Law 1 — Vendor first, scan after
@@ -69,7 +69,7 @@ Downloads, and Documents are never leftover claims.
 
 Check: protected refusals exit non-zero and name the blocker; dry-run
 probes mutate nothing. Status: **known violation** — the Blood layer
-(`types.blood` `is_protected`) fails open on short or malformed paths
+(`src/types.blood` `is_protected`) fails open on short or malformed paths
 where the native layer fails closed. The native backstop holds today;
 mirroring it in Blood is tracked work.
 

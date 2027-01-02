@@ -11,7 +11,7 @@
 #include <wchar.h>
 #include <stdint.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 
 // Quarantine directory suffix (on-disk contract, derived from config name).
 #define QUARANTINE_SUFFIX_FMT L"." BLEEP_NAME_W L"-%ls"
@@ -2512,8 +2512,13 @@ int bleep_portable_remove(const wchar_t *path,int apply) {
 // exact-id uninstall only. apply=0 is the preflight (winget present and
 // id well-formed); the Blood CLI prints the `winget list` preview text.
 int bleep_winget_uninstall(const wchar_t *id,int apply) {
-    if (!id || !*id || wcslen(id)>=256 || id[0]==L'-' ||
-        wcspbrk(id,L" \t\"/\\|\r\n<>") || wcsstr(id,L"..")) return -22;
+    if (!id || !*id || wcslen(id)>=256 || id[0]==L'-' || wcscmp(id,L".")==0) return -22;
+    for (const wchar_t *p=id; *p; ++p) {
+        wchar_t c=*p;
+        int ok=(c>=L'0'&&c<=L'9')||(c>=L'A'&&c<=L'Z')||(c>=L'a'&&c<=L'z')||c==L'.'||c==L'-'||c==L'_';
+        if (!ok) return -22;
+    }
+    if (wcsstr(id,L"..")) return -22;
     wchar_t exe[MAX_PATH];
     UINT n=GetSystemDirectoryW(exe,MAX_PATH);
     if (!n || n+16>=MAX_PATH) return -21;

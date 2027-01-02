@@ -2,7 +2,7 @@
 
 > **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleep schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
-Target: `ui.blood` on `pkg/ui` 0.1.0 (Blood 0.0.25), 1120×720 pt. Benchmark: Geek Uninstaller 1.6.1.201 dense table. Clean-room: no Geek assets or strings.
+Target: `src/ui/ui.blood` on `pkg/ui` 0.1.0 (Blood 0.0.25), 1120×720 pt. Benchmark: Geek Uninstaller 1.6.1.201 dense table. Clean-room: no Geek assets or strings.
 
 ## 1. Principles
 
@@ -86,13 +86,13 @@ Add `UiMsg`: `Search{text}`, `RiskFilter{risk}`, `Sort{col}`, `Select{row}`, `Ex
 - **JSON export:** `ExportJson` calls `render_json(report)` + `std.sys.Fs.write_text("bleep-report-$mode.json", body)` in CWD (no file dialog; `run_gui` already needs `std.sys.Fs`), reporting path/error in `s.status`.
 - **Keyboard:** `v.key(.Enter, ui.Mods{}, RunScan)`, `v.key(.Escape, ui.Mods{}, Quit)`, `v.key(.Char{ch:102u32}, ui.Mods{ctrl:true}, FocusSearch)` → `cmds.focus(ui.key("search"))`. Escape clears a non-empty query first, else quits. `View.key` matches before native Tab/Enter; if Enter conflicts with the focused field, focus `ui.key("scan")` initially.
 
-## 7. Gaps vs prototype `ui.blood`
+## 7. Gaps vs prototype `src/ui/ui.blood`
 
 **P0:** (1) `v.scroll("results")` → `v.list`+`ui.ListAt`, 28 pt rows, 26 pt column header, alternating/hover/selected tint; (2) header `search` + live filter on both tabs; (3) 24 pt status bar (counts, mode, surfaces, elapsed, safety) replacing footer `txt`; (4) token fixes (`UI_CRIMSON_HI`→`#CE1B2A`, `UI_MUTED`→`#B89298`, `UI_LINE`→`#AA3642`; add `UI_ROW_ALT`, `UI_HOVER`, `UI_CRIMSON_PRESSED`, `UI_ELEVATED`); (5) `View.key` bindings + two-turn `cmds.send` scan feedback.
 
 **P1:** (6) initial tile, MSI badge, source column, `clip_head`/`clip_tail`; (7) risk chips, sort by existing fields, selected full path in status; (8) `EXPORT JSON` via `render_json` + `Fs.write_text`.
 
-**P2:** (9) `Size`/`Installed On` columns and "`N programs of M GB size in total`" need new `AppEntry` fields in `types.blood` + `scan.blood` (outside UI-only scope); (10) real icons need image upload/external slots beyond `pkg/ui` 0.1.0 — initials tile substitutes; (11) `ui.kit.menu_with` menu and file picker deferred.
+**P2:** (9) `Size`/`Installed On` columns and "`N programs of M GB size in total`" need new `AppEntry` fields in `src/types.blood` + `src/scan.blood` (outside UI-only scope); (10) real icons need image upload/external slots beyond `pkg/ui` 0.1.0 — initials tile substitutes; (11) `ui.kit.menu_with` menu and file picker deferred.
 
 ## 8. Verified `pkg/ui` API constraints
 

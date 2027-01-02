@@ -3,7 +3,7 @@
 ; GENERATED identity values come from ..\generated\installer.inc.iss.
 ; Build (never run the produced setup interactively in CI):
 ;   ISCC /DPayloadDir=<dir with gui/cli exe> installer\bleep.iss
-;   ISCC /DPayloadDir=.. /O<temp-out> installer\bleep.iss
+;   ISCC /DPayloadDir=..\build /O<temp-out> installer\bleep.iss
 ; Optional override: /DSetupIconFile=<path to .ico>
 ;
 ; Windows 10/11 x64 only; identity values are never hardcoded here.
@@ -86,6 +86,7 @@ const
   LEFT_REGVALUE = 1;
   LEFT_REGKEY = 2;
   LEFT_SHORTCUT = 3;
+  LEFT_DIR = 4;
   LEFT_MAX_ITEMS = 4000;
   LEFT_MAX_DEPTH = 8;
   INVALID_FILE_ATTRIBUTES = $FFFFFFFF;
@@ -118,16 +119,18 @@ end;
 function IsRecoveryPath(const Sub: String): Boolean;
 var
   Prefix: String;
-  P: Integer;
+  I, PLen: Integer;
 begin
   Result := False;
   Prefix := '{#RegKey}' + '\Recovery';
-  P := Pos(Prefix, Sub);
-  if P = 0 then Exit;
-  // User hive paths carry a leading SID before {#RegKey}.
-  if (P <> 1) and (Sub[P - 1] <> '\') then Exit;
-  Result := (Length(Sub) = P + Length(Prefix) - 1) or
-            (Sub[P + Length(Prefix)] = '\');
+  PLen := Length(Prefix);
+  for I := 1 to Length(Sub) - PLen + 1 do
+    if CompareText(Copy(Sub, I, PLen), Prefix) = 0 then
+      if ((I = 1) or (Sub[I - 1] = '\')) and
+         ((I + PLen - 1 = Length(Sub)) or (Sub[I + PLen] = '\')) then begin
+        Result := True;
+        Exit;
+      end;
 end;
 
 function LeftHasPath(const Path: String): Boolean;
@@ -201,7 +204,7 @@ begin
       Full := Dir + '\' + Name;
       if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then begin
         // Directories may contain user data: list unchecked, never delete blindly.
-        AddLeftFs(Full, 'directory (possible user data)', LEFT_FILE, False);
+        AddLeftFs(Full, 'directory (possible user data)', LEFT_DIR, False);
         ScanAppDir(Full, Depth + 1);
       end else begin
         // Inno Setup owns its own unins***.exe/dat/msg files.
@@ -404,7 +407,7 @@ begin
   Path := LeftPath[Index];
   try
     case LeftKind[Index] of
-      LEFT_FILE, LEFT_SHORTCUT: begin
+      LEFT_FILE, LEFT_SHORTCUT, LEFT_DIR: begin
         HadAttr := False;
         SavedAttr := 0;
         if FileExists(Path) then begin
@@ -415,26 +418,30 @@ begin
             Inc(Deleted);
             Exit;
           end;
-          // Deletion failed: restore the original attributes before any fallback.
+          // Locked and force-selected: schedule on restart while writable;
+          // restore attributes only if neither deletion path succeeds.
+          if Force then begin
+            try
+              RestartReplace(Path, '');
+              Inc(Scheduled);
+              Exit;
+            except
+            end;
+          end;
           if HadAttr then SetFileAttributesW(Path, SavedAttr);
+          Inc(Skipped);
+          Exit;
         end else if DirExists(Path) then begin
           if RemoveDir(Path) then begin
             Inc(Deleted);
             Exit;
           end;
+          Inc(Skipped);
+          Exit;
         end else begin
           Inc(Skipped);
           Exit;
         end;
-        if Force and FileExists(Path) then begin
-          try
-            RestartReplace(Path, '');
-            Inc(Scheduled);
-            Exit;
-          except
-          end;
-        end;
-        Inc(Skipped);
       end;
       LEFT_REGVALUE, LEFT_REGKEY: begin
         // Never touch the Recovery subtree or the {#RegKey} parent itself, in any hive.
@@ -461,9 +468,17 @@ begin
   Deleted := 0;
   Scheduled := 0;
   Skipped := 0;
+  // Files, shortcuts and registry entries first; then directories deepest-first
+  // so a checked empty folder is removed after its checked children.
   for I := 0 to LeftCount - 1 do
-    if CheckList.Checked[I] then
+    if CheckList.Checked[I] and (LeftKind[I] <> LEFT_DIR) then
       RemoveLeftover(I, AllowForce and ForceSelected, Deleted, Scheduled, Skipped);
+  I := LeftCount - 1;
+  while I >= 0 do begin
+    if CheckList.Checked[I] and (LeftKind[I] = LEFT_DIR) then
+      RemoveLeftover(I, False, Deleted, Scheduled, Skipped);
+    I := I - 1;
+  end;
 
   Msg := 'Leftover cleanup finished.' #13#10 #13#10 +
     'Deleted now: ' + IntToStr(Deleted) + #13#10 +

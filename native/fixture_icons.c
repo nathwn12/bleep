@@ -14,58 +14,58 @@ struct fixture_icon {
 };
 
 static const unsigned char ico_discord[] = {
-#embed "assets/fixture-icons/discord.ico"
+#embed "../assets/fixture-icons/discord.ico"
 };
 static const unsigned char ico_spotify[] = {
-#embed "assets/fixture-icons/spotify.ico"
+#embed "../assets/fixture-icons/spotify.ico"
 };
 static const unsigned char ico_steam[] = {
-#embed "assets/fixture-icons/steam.ico"
+#embed "../assets/fixture-icons/steam.ico"
 };
 static const unsigned char ico_brave[] = {
-#embed "assets/fixture-icons/brave.ico"
+#embed "../assets/fixture-icons/brave.ico"
 };
 static const unsigned char ico_visual_studio_code[] = {
-#embed "assets/fixture-icons/visual-studio-code.ico"
+#embed "../assets/fixture-icons/visual-studio-code.ico"
 };
 static const unsigned char ico_obs_studio[] = {
-#embed "assets/fixture-icons/obs-studio.ico"
+#embed "../assets/fixture-icons/obs-studio.ico"
 };
 static const unsigned char ico_z7ip[] = {
-#embed "assets/fixture-icons/7-zip.ico"
+#embed "../assets/fixture-icons/7-zip.ico"
 };
 static const unsigned char ico_inno_setup[] = {
-#embed "assets/fixture-icons/inno-setup.ico"
+#embed "../assets/fixture-icons/inno-setup.ico"
 };
 static const unsigned char ico_microsoft_edge[] = {
-#embed "assets/fixture-icons/microsoft-edge.ico"
+#embed "../assets/fixture-icons/microsoft-edge.ico"
 };
 static const unsigned char ico_git[] = {
-#embed "assets/fixture-icons/git.ico"
+#embed "../assets/fixture-icons/git.ico"
 };
 static const unsigned char ico_nodejs[] = {
-#embed "assets/fixture-icons/nodejs.ico"
+#embed "../assets/fixture-icons/nodejs.ico"
 };
 static const unsigned char ico_python[] = {
-#embed "assets/fixture-icons/python.ico"
+#embed "../assets/fixture-icons/python.ico"
 };
 static const unsigned char ico_vlc[] = {
-#embed "assets/fixture-icons/vlc.ico"
+#embed "../assets/fixture-icons/vlc.ico"
 };
 static const unsigned char ico_notepad_plus_plus[] = {
-#embed "assets/fixture-icons/notepad-plus-plus.ico"
+#embed "../assets/fixture-icons/notepad-plus-plus.ico"
 };
 static const unsigned char ico_nvidia[] = {
-#embed "assets/fixture-icons/nvidia.ico"
+#embed "../assets/fixture-icons/nvidia.ico"
 };
 static const unsigned char ico_blender[] = {
-#embed "assets/fixture-icons/blender.ico"
+#embed "../assets/fixture-icons/blender.ico"
 };
 static const unsigned char ico_docker[] = {
-#embed "assets/fixture-icons/docker.ico"
+#embed "../assets/fixture-icons/docker.ico"
 };
 static const unsigned char ico_firefox[] = {
-#embed "assets/fixture-icons/firefox.ico"
+#embed "../assets/fixture-icons/firefox.ico"
 };
 
 static const struct fixture_icon fixture_icons[] = {

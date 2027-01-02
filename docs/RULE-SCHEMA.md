@@ -1,6 +1,6 @@
 # Rule-pack JSON schema
 
-A rule pack is a UTF-8 JSON file containing either a top-level array of rule objects or an object with a `rules` array. Both decode into `RulePackEntry` in `rules.blood`:
+A rule pack is a UTF-8 JSON file containing either a top-level array of rule objects or an object with a `rules` array. Both decode into `RulePackEntry` in `src/rules.blood`:
 
 ```blood
 pub struct RulePackEntry {
@@ -28,7 +28,7 @@ Unknown fields are not part of the schema and should be omitted.
 
 ## Token expansion
 
-`expand_env()` in `rules.blood` replaces `%VAR%` tokens in `paths` and `registry_keys` using the process environment. Unknown variables stay literal. Typical tokens:
+`expand_env()` in `src/rules.blood` replaces `%VAR%` tokens in `paths` and `registry_keys` using the process environment. Unknown variables stay literal during expansion and are then rejected by `safe_rule()`. Typical tokens:
 
 | Token | Typical resolution |
 | --- | --- |
@@ -47,11 +47,13 @@ Unknown fields are not part of the schema and should be omitted.
 - at least one entry in `paths` or `registry_keys`;
 - risk not `Aggressive` (so unknown risk strings are rejected);
 - no empty path or registry key string;
+- paths must expand to a drive-absolute literal (`C:\...`), with no wildcards (`*`/`?`), `..` traversal, UNC paths or unknown `%VAR%` tokens;
+- registry keys must root at `HKCU\`, `HKLM\`, `HKCR\` or their long `HKEY_*` forms, with no wildcards/traversal, and must not be inside `Microsoft`, `SYSTEM`, `Classes`, `CLSID`, `Uninstall`, `RegisteredApplications`, `Run`, `RunOnce` or Bleep's own `Software\Bleep` subtree;
 - no expanded path or registry key string matching a protected root.
 
-[types.blood](../types.blood) derives protected roots from the runtime environment. Checks cover Windows, Common Files, Public, Microsoft data directories and profile subdirectories including Documents, Desktop, Pictures, Videos, Music, `.config`, `.local\share` and `scoop`. Matching is case-insensitive and includes descendants. Some checks also compare drive-relative suffixes.
+[src/types.blood](../src/types.blood) derives protected roots from the runtime environment. Checks cover Windows, Common Files, Public, Microsoft data directories and profile subdirectories including Documents, Desktop, Pictures, Videos, Music, `.config`, `.local\share` and `scoop`. Matching is case-insensitive and includes descendants. Some checks also compare drive-relative suffixes.
 
-Both `--default` and `--deep` check all prepared rule sites. Per-app scans restrict sites to matching rules. `expand_rules_sites()` verifies `paths` with `path_exists()` and `registry_keys` with `reg_key_exists()` (`HKLM\`, `HKCU\`, `HKCR\` and their long `HKEY_*\` forms), then records `file` or `registry` findings with the rule's risk. Built-in rules are always active (`builtin_rules()` in `rules.blood`); extra packs are loaded with `--rules DIR`.
+Both `--default` and `--deep` check all prepared rule sites. Per-app scans restrict sites to matching rules. `expand_rules_sites()` verifies `paths` with `path_exists()` and `registry_keys` with `reg_key_exists()` (`HKLM\`, `HKCU\`, `HKCR\` and their long `HKEY_*\` forms), then records `file` or `registry` findings with the rule's risk. Built-in rules are always active (`builtin_rules()` in `src/rules.blood`); extra packs are loaded with `--rules DIR`.
 
 ## Risk semantics
 
@@ -123,4 +125,4 @@ Valid JSON, but dropped on load for its aggressive risk and protected path:
 2. Confirm the six fields with types `string, string, string, "safe"|"moderate"|"medium", string[], string[]`.
 3. Confirm unique `id` across loaded packs and lowercase kebab-case namespacing.
 4. Expand each `paths` and `registry_keys` entry and compare against every protected root with exact-or-`\`-child matching.
-5. Inspect findings with `.\bleep-cli.exe --deep --json --rules .\rules` using the directory containing your pack.
+5. Inspect findings with `.\build\bleep-cli.exe --mode deep --json --rules .\rules` using the directory containing your pack.

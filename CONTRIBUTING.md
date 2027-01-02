@@ -5,11 +5,11 @@ Rule packs are the main way to help. Keep rules small, literal, and conservative
 ## Submitting a rule pack
 
 1. Add or edit a JSON array in `rules/`, or propose a new pack `rules/<name>.json`.
-2. Every object must have the six fields in `RulePackEntry` (`rules.blood`): `id`, `display`, `match_name`, `risk`, `paths`, `registry_keys`. See [docs/RULE-SCHEMA.md](docs/RULE-SCHEMA.md).
+2. Every object must have the six fields in `RulePackEntry` (`src/rules.blood`): `id`, `display`, `match_name`, `risk`, `paths`, `registry_keys`. See [docs/RULE-SCHEMA.md](docs/RULE-SCHEMA.md).
 3. Validate JSON syntax and the path-safety rules below.
 4. Open a PR with the app name, evidence that each path belongs to it, the risk level, and attribution for any external rule source.
 
-Packs in `rules/` are examples; the runtime loads built-in rules from `rules.blood` (`builtin_rules()`) and extra `*.json` files from a directory passed via `--rules DIR`.
+Packs in `rules/` are examples; the runtime loads built-in rules from `src/rules.blood` (`builtin_rules()`) and extra `*.json` files from a directory passed via `--rules DIR`.
 
 ## PR checklist
 
@@ -18,16 +18,16 @@ Packs in `rules/` are examples; the runtime loads built-in rules from `rules.blo
 - [ ] `match_name` is a non-empty literal app name; no wildcards, no empty string.
 - [ ] `risk` is `safe` or `moderate`. `aggressive` (and any unrecognized risk string) is rejected on load by `safe_rule()`.
 - [ ] `paths` or `registry_keys` is non-empty; no empty entries.
-- [ ] No expanded `paths` entry matches a protected root in `types.blood`.
-- [ ] Paths use `%LOCALAPPDATA%`, `%APPDATA%`, `%PROGRAMDATA%`, `%TEMP%`, or another app-specific literal path, with at least one app-owned subdirectory below the token base.
-- [ ] `registry_keys` use `HKCU\...`, `HKLM\...`, or `HKCR\...` app-specific subtrees; avoid `Microsoft`, `SYSTEM`, `Classes`, `Uninstall`, and `RegisteredApplications` subtrees.
+- [ ] No expanded `paths` entry matches a protected root in `src/types.blood`.
+- [ ] Paths expand to a drive-absolute path (`C:\...`) using declared environment variables (`%LOCALAPPDATA%`, `%APPDATA%`, `%PROGRAMDATA%`, `%TEMP%`, ...) or a literal path, with at least one app-owned subdirectory below the base.
+- [ ] `registry_keys` use `HKCU\...`, `HKLM\...`, or `HKCR\...` (or long `HKEY_*` forms) app-specific subtrees; `Microsoft`, `SYSTEM`, `Classes`, `CLSID`, `Uninstall`, `RegisteredApplications`, `Run`, and `RunOnce` subtrees are rejected.
 - [ ] `display` states what is matched and what may be lost.
 - [ ] No wildcards, `..` traversal, UNC paths, or bare drive roots.
 - [ ] Attribution and license compatibility noted in the PR description.
 
 ## Path-safety rules
 
-`is_protected()` in `types.blood` is enforced in code, and `safe_rule()` in `rules.blood` checks every path and registry key string after `%VAR%` expansion. Review every proposed match against the current implementation.
+`is_protected()` in `src/types.blood` is enforced in code, and `safe_rule()` in `src/rules.blood` checks every path and registry key after `%VAR%` expansion. Unknown environment tokens, wildcards, `..` traversal, UNC/relative paths, non-allowed registry roots and shared system/Microsoft/class/uninstall/Run registry trees are rejected. Review every proposed match against the current implementation.
 
 `is_protected()` matches case-insensitively against exact roots or backslash-separated children of:
 
@@ -54,8 +54,8 @@ When a rule mixes paths, use the highest risk of any path. When in doubt, split 
 
 1. Parse the pack as JSON and check the six fields and types.
 2. Check unique `id` namespacing and the path-safety rules above.
-3. Run `blood check`, `blood lint` and `blood test` in the repo root for code-adjacent changes. `build.ps1` calls `sync-config.ps1` first so identity and version stay single-sourced from `bleep.conf`; build from a clean copy with `pwsh -File .\build.ps1` (see "Build and test" in [README.md](README.md) for prerequisites).
-4. Run `.\bleep-cli.exe --mode deep --json --rules <dir>` on a test host and inspect findings for false positives. Rule paths are checked in the `deep` tier.
+3. Run `blood check`, `blood lint` and `blood test` in the repo root for code-adjacent changes. `scripts/build.ps1` calls `scripts/sync-config.ps1` first so identity and version stay single-sourced from `bleep.conf`; build from a clean copy with `pwsh -File .\scripts/build.ps1` (see "Build and test" in [README.md](README.md) for prerequisites).
+4. After building, run `.\build\bleep-cli.exe --mode deep --json --rules <dir>` on a test host and inspect findings for false positives. Rule paths are checked in the `deep` tier.
 
 ## Attribution and license compatibility
 

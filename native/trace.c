@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "identity.h"
+#include "../generated/identity.h"
 
 /*
  * Win32 footprint tracer + guarded cleaner for bleep.

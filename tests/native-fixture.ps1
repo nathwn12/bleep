@@ -5,7 +5,7 @@
 # (default: <TEMP>\bleep-native-fixture).
 $ErrorActionPreference = 'Continue'
 $Root = if ($env:BLEEP_FIXTURE_ROOT) { $env:BLEEP_FIXTURE_ROOT } else { Join-Path $env:TEMP 'bleep-native-fixture' }
-$Cli = if ($env:BLEEP_CLI) { $env:BLEEP_CLI } else { Join-Path $PSScriptRoot '..\bleep-cli.exe' }
+$Cli = if ($env:BLEEP_CLI) { $env:BLEEP_CLI } else { Join-Path $PSScriptRoot '..\build\bleep-cli.exe' }
 $results = @()
 function Check($name, $ok, $evidence) {
     $script:results += [pscustomobject]@{ Name = $name; Pass = [bool]$ok; Evidence = $evidence }

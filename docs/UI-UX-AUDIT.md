@@ -2,9 +2,9 @@
 
 > **Historical UI record.** The findings, line numbers and priorities below refer to the earlier snapshot. See the [0.1.0 workflow](PRODUCT-THESIS.md). In the findings footer, **Delete selected (N)** sits beside **Close**. N counts selected items. Bleep schedules a 50 ms delay so the busy state can paint, then runs cleanup synchronously. The window can stop responding until cleanup returns.
 
-Date: 2026-12-27. Scope: `ui_main.blood`, `ui.blood`, `caption.c`. No GUI or window was launched; all layout measurements came from hidden `ui.Scene` harnesses (`ui.Scene.open` + `step_outline_with` + `FakeShell` + `OutlineText`).
+Date: 2026-12-27. Scope: `src/ui/ui_main.blood`, `src/ui/ui.blood`, `native/caption.c`. No GUI or window was launched; all layout measurements came from hidden `ui.Scene` harnesses (`ui.Scene.open` + `step_outline_with` + `FakeShell` + `OutlineText`).
 
-Design constraints at the time: canonical 16-token Bleep palette (WCAG text ≥4.5:1), lean 3-control home (Search · Menu · Uninstall), compact floating 196×296 pt dropdown (`ui.blood`), fast/ultra-fast, no admin locks, no mode selection, no Scan Only, no AI slop / big gradients.
+Design constraints at the time: canonical 16-token Bleep palette (WCAG text ≥4.5:1), lean 3-control home (Search · Menu · Uninstall), compact floating 196×296 pt dropdown (`src/ui/ui.blood`), fast/ultra-fast, no admin locks, no mode selection, no Scan Only, no AI slop / big gradients.
 
 ## 1. Researched practices and sources
 
@@ -32,17 +32,17 @@ Microsoft primary sources fetched:
 
 | File:lines | Finding | Verdict |
 | --- | --- | --- |
-| `ui_main.blood` (`draw_main`, `table_rows_window`, `one_row`) | Live `draw_main` declares only the `ui.VList` window (`s.rows.shown()`) inside `v.list("results-$start")`; native wheel input on the list container sends `UiMsg.Scroll` and advances `s.rows`. | **P0 — fixed live:** 1110→273/309 nodes at 588 pt, 1594→385/437 at 1200 pt (75% fewer nodes at top of page). |
-| `ui.blood` (`AppState.rows`, `UiMsg.Scroll`, `handle_msg`, `rebuild_rows`, `scroll_rows`) | `AppState` carries `pub rows: ui.VList` and `rows_view_h: f32`; `UiMsg.Scroll` advances the list offset, `UiMsg.RowsResize` rebuilds it on viewport-height change, and `rebuild_rows` runs on every order/page change. | **P0 — fixed live:** wheel, paging, search, sort, filters, refresh and Store loading all keep the index in sync. |
-| `ui_main.blood` (`draw_main` Enter key) | F5 refresh, Ctrl+F search, Escape menu-close, Enter on selected row (`UiMsg.Context`). | **P1 — fixed:** verified with `UxKeyApp` `ui.Scene` input test; zero layout shift. |
-| `ui.blood:27-31, 174-175, 670-684` | `ROW_H = 30.0`, `MAX_MAIN_ROWS = 120`, `ICON_CHUNK = 6`, `ICON_TICK_MS = 24`, `load_icon_batch` progressive 6 icons/turn. | Good; preserved verbatim. Icon slots are page-relative, matching `at.first..at.end` in `table_rows_window`. |
-| `ui.blood:411-430` (`flat_btn`) and `ui.blood:518-545` (`menu_btn`) | Disabled controls drop `on_click`, use `TILE`/`PANEL` bg and `MAUVE` ink; `MAUVE` on `TILE` = 6.96:1, `MAUVE` on `LINE` = 4.71:1. Focus-visible uses `pressed_bg` (`LINE2`/`LINE`); active dot is `BLOOD`. | Good; compact floating dropdown and canonical palette unchanged. |
-| `caption.c:244-266` (`bleep_asset`) / `caption.c:267-287` (`bleep_pref`) | Win32 caption/prefs/asset helpers; no UI layout. | No UI/UX defect in scope. |
+| `src/ui/ui_main.blood` (`draw_main`, `table_rows_window`, `one_row`) | Live `draw_main` declares only the `ui.VList` window (`s.rows.shown()`) inside `v.list("results-$start")`; native wheel input on the list container sends `UiMsg.Scroll` and advances `s.rows`. | **P0 — fixed live:** 1110→273/309 nodes at 588 pt, 1594→385/437 at 1200 pt (75% fewer nodes at top of page). |
+| `src/ui/ui.blood` (`AppState.rows`, `UiMsg.Scroll`, `handle_msg`, `rebuild_rows`, `scroll_rows`) | `AppState` carries `pub rows: ui.VList` and `rows_view_h: f32`; `UiMsg.Scroll` advances the list offset, `UiMsg.RowsResize` rebuilds it on viewport-height change, and `rebuild_rows` runs on every order/page change. | **P0 — fixed live:** wheel, paging, search, sort, filters, refresh and Store loading all keep the index in sync. |
+| `src/ui/ui_main.blood` (`draw_main` Enter key) | F5 refresh, Ctrl+F search, Escape menu-close, Enter on selected row (`UiMsg.Context`). | **P1 — fixed:** verified with `UxKeyApp` `ui.Scene` input test; zero layout shift. |
+| `src/ui/ui.blood:27-31, 174-175, 670-684` | `ROW_H = 30.0`, `MAX_MAIN_ROWS = 120`, `ICON_CHUNK = 6`, `ICON_TICK_MS = 24`, `load_icon_batch` progressive 6 icons/turn. | Good; preserved verbatim. Icon slots are page-relative, matching `at.first..at.end` in `table_rows_window`. |
+| `src/ui/ui.blood:411-430` (`flat_btn`) and `src/ui/ui.blood:518-545` (`menu_btn`) | Disabled controls drop `on_click`, use `TILE`/`PANEL` bg and `MAUVE` ink; `MAUVE` on `TILE` = 6.96:1, `MAUVE` on `LINE` = 4.71:1. Focus-visible uses `pressed_bg` (`LINE2`/`LINE`); active dot is `BLOOD`. | Good; compact floating dropdown and canonical palette unchanged. |
+| `native/caption.c:244-266` (`bleep_asset`) / `native/caption.c:267-287` (`bleep_pref`) | Win32 caption/prefs/asset helpers; no UI layout. | No UI/UX defect in scope. |
 | Palette contrast (measured sRGB) | CREAM on VOID 15.82:1; PALE on TILE 11.42:1; MAUVE on VOID 8.01:1; MAUVE on TILE 6.96:1; CREAM on DEEPRED 5.80:1; BLOOD selection border on LINE 4.22:1 (≥3:1 non-text). | Passes WCAG AA; canonical palette overrides any generic palette from the skill. |
 
 ## 3. Applied at audit time (in `draw_main`)
 
-1. **Virtualized inventory rows (live)** — `ui_main.blood` + `ui.blood`:
+1. **Virtualized inventory rows (live)** — `src/ui/ui_main.blood` + `src/ui/ui.blood`:
    - `MAIN_ROW_H = 30.0`, `ROW_OVERSCAN = 4u64`, `visible_row_window(scroll_pt, viewport_h, count, over)` (pure math), `main_rows_new` / `main_rows_shown` using `ui.VList.from` + `ui.ListAt` (pkg/ui's ItemsRepeater equivalent).
    - `AppState` owns `pub rows: ui.VList` and `pub rows_view_h: f32 = 675.0`, initialized in `empty_state()` with `main_rows_new(0, 675.0, ROW_OVERSCAN)`.
    - `UiMsg.Scroll { dy: f32 }` → `scroll_rows(mut s, dy)` → `s.rows.scroll_by(dy)`; `UiMsg.RowsResize { view_h: f32 }` rebuilds the index at the new viewport height while preserving the scroll offset (wired via `sh.on_change` on the main window).
@@ -50,8 +50,8 @@ Microsoft primary sources fetched:
    - `rebuild_rows(mut s)` runs inside `rebuild_order` (`UiMsg.Search`, `UiMsg.Sort`, `UiMsg.MenuAction` filter/sort changes, `UiMsg.DoRefresh`, `UiMsg.StoreTick`, `UiMsg.SelectTab`, startup `refresh_apps`) and `UiMsg.Page`, so every `page_start` / `order` change resets the index.
    - `load_icon_batch` / `icon_cursor` still map page-relative `slot` → `s.icon_ids[slot]`; `one_row` receives that same `slot` from `at.first..at.end`.
    - The pre-virtualization `v.scroll` + full-page renderer survives only as `ux_full_rows` / `ux_full_layout_draw` in the offscreen harness section, used as the geometry-parity baseline test.
-2. **Enter keyboard shortcut (live)** — `ui_main.blood` `draw_main`: `v.key(ui.KeyIn.Enter, ui.Mods {}, UiMsg.Context { row: s.selected })` guarded by `s.selected < s.apps.len()`. Equivalent to the F10/right-click context menu without triggering uninstall.
-3. **Tests (8 virtualization / UX tests, all live where applicable)** — `ui_main.blood`, `ui.blood`:
+2. **Enter keyboard shortcut (live)** — `src/ui/ui_main.blood` `draw_main`: `v.key(ui.KeyIn.Enter, ui.Mods {}, UiMsg.Context { row: s.selected })` guarded by `s.selected < s.apps.len()`. Equivalent to the F10/right-click context menu without triggering uninstall.
+3. **Tests (8 virtualization / UX tests, all live where applicable)** — `src/ui/ui_main.blood`, `src/ui/ui.blood`:
    - `virtual row window math covers viewport with overscan and clamps`
    - `live draw_main realizes windowed geometry identical to full layout at 588 and 1200 pt` (scroll offsets 0 / 270 / 900 / 2700 pt; exact `col-head`, `status`, `results-0`, every realized row and `a-name-$r` rect; exact node counts)
    - `virtualized list preserves selection and batch selection styling`
@@ -82,8 +82,8 @@ An experimental row-level `v.begin_memo_prefixed` (`x:Phase` equivalent) was als
 | --- | --- |
 | 44×44 pt / 48×48 dp touch targets (`touch-target-size`, `touch-spacing`) | `pro-rules.md` scope notice: mobile/touch only. Desktop mouse/keyboard app; 30 pt row and 26 pt header controls match Geek/Revo density and the owner's compact-dropdown constraint. |
 | Generic skill palettes / design-system generation (`--design-system`) | The canonical 16-token Bleep palette is SSOT and passes WCAG ≥4.5:1 for all text pairs; generic palettes would violate it. |
-| Fluent Mica/Acrylic, rounded cards, ContentDialog (`stack winui` Styling / Controls) | Speed promise and no AI slop / big gradients; `ui.blood` uses flat VOID/TILE/PANEL surfaces and a 196×296 pt floating dropdown that must not change. |
+| Fluent Mica/Acrylic, rounded cards, ContentDialog (`stack winui` Styling / Controls) | Speed promise and no AI slop / big gradients; `src/ui/ui.blood` uses flat VOID/TILE/PANEL surfaces and a 196×296 pt floating dropdown that must not change. |
 | Animations, GSAP presets, spring transitions (`reduced-motion`, `spring-physics`) | No decorative motion in `draw_main`; speed promise and 60 fps budget favor instant feedback. |
-| Changing column widths, disabled button contrast, status bar, native chrome | Exact-appearance requirement; audit found no defect requiring changes there. `ui.blood` was changed only to carry the virtual list state, scroll/resize messages and index rebuilds. |
+| Changing column widths, disabled button contrast, status bar, native chrome | Exact-appearance requirement; audit found no defect requiring changes there. `src/ui/ui.blood` was changed only to carry the virtual list state, scroll/resize messages and index rebuilds. |
 | Rewriting `status_bar` 7 pt gap to 8 pt (`8dp spacing rhythm`) | Would shift `stats` text rect inside `status` for a 1 pt cosmetic gain; parity requirement wins. |
 | Up/Down arrow selection without scroll-into-view | Not requested; deferred as a separate keyboard-navigation feature. |
