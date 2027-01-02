@@ -10,7 +10,7 @@
 
 
 #ifndef PayloadDir
-  #define PayloadDir ".."
+  #define PayloadDir "..\build"
 #endif
 #ifndef SetupIconFile
   #define SetupIconFile SetupIcon
